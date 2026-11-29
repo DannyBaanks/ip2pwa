@@ -18,7 +18,7 @@
   "translated_modules": [
     {
       "module": "program.wasm",
-      "sha256": "132935f47a45728e3bc2e1080957e976c8532f417808d62e05409622bacb62e2"
+      "sha256": "e2e1ce04c3da83f19ead5d8f50bde5f671dcca0f9f0281a7a1355128889eb1e3"
     }
   ],
   "capabilities_implemented": [

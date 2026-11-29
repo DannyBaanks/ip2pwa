@@ -5,7 +5,14 @@
 "vaddr": "100004000",
 "instructions": 40,
 "blocks": 1,
-"wasm_bytes": 882,
-"wasm_sha256": "132935f47a45728e3bc2e1080957e976c8532f417808d62e05409622bacb62e2",
+"wasm_bytes": 33887,
+"wasm_sha256": "e2e1ce04c3da83f19ead5d8f50bde5f671dcca0f9f0281a7a1355128889eb1e3",
+"image_orig_base": 4294967296,
+"image_new_base": 4096,
+"fixups_applied": 0,
+"chained_fixups": 0,
+"classic_rebases": 0,
+"memory_pages": 2,
+"stack_top": 102624,
 "op_histogram": {"movk": 7, "ret": 1, "lsr_imm": 1, "csel": 1, "eor_reg": 5, "sub_reg": 1, "lsl_imm": 5, "movz": 4, "ror_imm": 1, "subs_imm": 1, "add_reg": 8, "add_imm": 1, "umulh": 1, "msub": 1, "subs_reg": 1, "csneg": 1}
 }

@@ -17,6 +17,7 @@ it is not evidence.
 | 2 — WINS-MachO reuse matrix | `DEMONSTRATED` as analysis (`docs/WINS_MACHO_MATRIX.md`) |
 | 3 — ARM64 → WASM | `DEMONSTRATED` for two functions, 14 input vectors, O0 and O2 |
 | 3b — image relocation | `DEMONSTRATED` (chained fixups + classic rebase), with a negative control that must diverge |
+| 3c — real app artifact | `DEMONSTRATED` on the ISyWebKit IPA: a function compiled inside the shipped app, translated and executed inside the ISyMusic PWA |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -58,6 +59,25 @@ not 28810. Relocation is not assumed to work: it is made to matter.
 
 Reproduce with `./tools/gate.sh`; the numbers are produced by running things,
 never hardcoded.
+
+## Real app, not just the corpus
+
+`ISyWebKit/Core/ip2pwa_probe.swift` is a `@_cdecl` integer function compiled
+**into the app that ships**. It exists so the claim is about a real binary:
+Swift toolchain, real linker, 1 383 chained fixups, 933 imported pointers.
+
+```bash
+./tools/isywebkit_gate.sh    # native Swift == interpreter == wasm, 6 vectors
+./tools/publish_to_isymusic.sh   # regenerates ISyMusic/web/ipa/
+```
+
+Measured: 40 ARM64 instructions, module 936 082 B (the whole app image is
+embedded as wasm data), executed in Chromium inside ISyMusic at `/ipa/`:
+`run(7,11,13) = 868205`, identical to `swiftc -O` of the same source on Linux.
+
+Limits stated on the page itself: one function, no UIKit/Objective-C/Foundation,
+and the 933 imported symbols are zeroed on purpose so any use faults instead of
+lying.
 
 ## Layout
 

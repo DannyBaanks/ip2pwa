@@ -1,7 +1,13 @@
 # Handoff
 
-State: phases 0, 1, 2, 3 and 3b (image relocation) done and reproducible.
-Nothing beyond them is claimed.
+State: phases 0, 1, 2, 3, 3b (image relocation) and 3c (real app artifact,
+published inside ISyMusic) done and reproducible. Nothing beyond them is
+claimed.
+
+Done since the previous handoff: `leaves` (find translatable functions in a real
+Mach-O), thunk following (`b` at entry, for `@_cdecl`/`__stubs`), bind fixups
+zeroed instead of aborting, and `ISyMusic/web/ipa/` hosting the translated
+module.
 
 ## Run this first
 
@@ -27,6 +33,13 @@ reference. The reference is compiled from the same `f.c` on the host.
 - Negative control (`--no-relocate` → 33 instead of 28810) is part of the gate.
 - **Not done**: `bind` fixups (imported symbols). Any artifact with imports
   still stops at `BoundPointerUnsupported`.
+
+### 1b. Reduce the module size (quick win)
+
+The app module is 936 KB because every file-backed segment is embedded as wasm
+data. Emit only the segments reachable from the function's `adrp`/`adr`
+constants (plus `__DATA*`), and the probe should drop to a few KB. Do not skip
+`__TEXT` blindly: literal pools live there.
 
 ### 2. Multi-function modules
 

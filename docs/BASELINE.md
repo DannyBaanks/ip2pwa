@@ -109,6 +109,48 @@ register offset and unscaled), `b/b.cond/cbz/cbnz/tbz/tbnz`, `ret`, `nop`.
 Anything else: `error.Unsupported` + address + raw word on stderr, exit
 non-zero. No silent NOPs.
 
+## Phase 3c — a real app binary (2026-11-29)
+
+`ISyWebKit` 0.1.0, built with xtool on this host, IPA sha256
+`2c2cba2460c1ba84f40130721324c123f94ff29d19d504662d5eb6e91c0619b8`.
+
+| Medida | Valor |
+|---|---|
+| símbolos en `__TEXT,__text` | 1 797 |
+| funciones hoja (sin `bl`, ramas internas) | 345 |
+| chained fixups aplicados | 1 383 |
+| punteros importados (bind) anulados a 0 | 933 |
+| función traducida | `ip2pwa_probe` @ `0x100037714`, 40 instrucciones |
+| wasm | 936 082 B (imagen completa embebida) |
+| páginas de memoria | 16 |
+
+`ip2pwa_probe` es un sondeo `@_cdecl` añadido a `ISyWebKitCore`; no es lógica de
+producto. Se compila con la app para que la afirmación sea sobre el binario real.
+
+Gate (`./tools/isywebkit_gate.sh`), 6 vectores:
+
+```
+input                     native-swift        interp          wasm
+7 11 13                         868205        868205        868205  ok
+0 0 0                             4096          4096          4096  ok
+123456789 987654321 -42         562331        562331        562331  ok
+GATE PASSED: native(Swift) == interp(app binary) == wasm(app binary)
+```
+
+Prueba en navegador (Chromium vía Playwright, `127.0.0.1:8765/ipa/`):
+`run(7,11,13)` renderiza **868205**, con `ISyWebKit 0.1.0 · arm64/IOS` y el
+sha256 del wasm en pantalla.
+
+**Honestidad sobre relocalización:** este sondeo es aritmética pura; no toca
+globales ni punteros, así que la relocalización se ejerce al cargar la imagen
+(1 383 fixups) pero no la demuestra. La prueba de que la relocalización importa
+sigue siendo el control negativo de `IP2PWA-002` (`--no-relocate` → 33 en vez
+de 28810).
+
+**Trampa encontrada:** `@_cdecl` no sobrevive a dead-strip. `llvm-nm` sobre el
+IPA mostraba el símbolo ausente hasta añadir `-Xlinker -u -Xlinker _ip2pwa_probe`
+al target `App`.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

@@ -1,6 +1,7 @@
 # Handoff
 
-State: phases 0, 1, 2, 3 done and reproducible. Nothing beyond them is claimed.
+State: phases 0, 1, 2, 3 and 3b (image relocation) done and reproducible.
+Nothing beyond them is claimed.
 
 ## Run this first
 
@@ -15,19 +16,17 @@ reference. The reference is compiled from the same `f.c` on the host.
 
 ## Next milestone, in order
 
-### 1. Image relocation (unblocks everything)
+### 1. Image relocation — DONE (2026-11-29)
 
-Neither the translator nor any ObjC work can progress without it.
-
-- Rebase the thin slice so `__TEXT` starts at 0 instead of `0x100000000`.
-- Decode `LC_DYLD_CHAINED_FIXUPS` (`__TEXT,__chain_starts` / `DYLD_CHAINED_PTR_64*`),
-  add `slide`, rewrite each pointer in `__DATA`/`__DATA_CONST`.
-- Apply `LC_DYLD_INFO` rebase/bind opcodes for older artifacts.
-- Exit criterion: a function that reads a global via `adrp/add` returns the
-  same value natively, in the interpreter, and in wasm.
-
-`adrp`/`add` (immediate) are not implemented in the decoder yet; they are the
-canonical first evidence that relocation works.
+- `src/image.zig` slides the image to `new_base = 0x1000`, skips
+  `VM_PROT_NONE` (`__PAGEZERO`) and keeps BSS-only segments in the map.
+- `LC_DYLD_CHAINED_FIXUPS` (`PTR_64`, `PTR_64_OFFSET`) and the classic
+  `LC_DYLD_INFO` rebase opcode machine are both implemented.
+- Exit criterion met: `IP2PWA-002` reads a global and dereferences a relocated
+  pointer, and returns the native value in the interpreter and in wasm.
+- Negative control (`--no-relocate` → 33 instead of 28810) is part of the gate.
+- **Not done**: `bind` fixups (imported symbols). Any artifact with imports
+  still stops at `BoundPointerUnsupported`.
 
 ### 2. Multi-function modules
 

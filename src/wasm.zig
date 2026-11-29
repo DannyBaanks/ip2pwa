@@ -7,6 +7,7 @@
 //! module also accepts.
 const std = @import("std");
 const a64 = @import("a64.zig");
+const image_layout = @import("image.zig");
 
 pub const WasmError = error{
     Unsupported,
@@ -98,6 +99,8 @@ const op_i64_store: u8 = 0x37;
 const op_i32_store8: u8 = 0x3A;
 const op_i32_store16: u8 = 0x3B;
 const op_i32_wrap_i64: u8 = 0xA7;
+const op_i32_extend8_s: u8 = 0xC0;
+const op_i32_extend16_s: u8 = 0xC1;
 const op_i64_extend_i32_s: u8 = 0xAC;
 const op_i64_extend_i32_u: u8 = 0xAD;
 
@@ -232,6 +235,44 @@ const Emitter = struct {
             }
         }
         _ = amount;
+    }
+
+    /// Extend(Rm) << imm3 for the extended-register add/sub forms.
+    fn emitExtendedReg(self: *Emitter, insn: a64.Insn) !void {
+        try self.getReg(insn.rm);
+        switch (insn.opt) {
+            0 => {
+                try self.i64c(0xFF);
+                try self.op(op_i64_and);
+            },
+            1 => {
+                try self.i64c(0xFFFF);
+                try self.op(op_i64_and);
+            },
+            2 => {
+                try self.op(op_i32_wrap_i64);
+                try self.op(op_i64_extend_i32_u);
+            },
+            3 => {
+                try self.op(op_i32_wrap_i64);
+                try self.op(op_i32_extend8_s);
+                try self.op(op_i64_extend_i32_s);
+            },
+            4 => {
+                try self.op(op_i32_wrap_i64);
+                try self.op(op_i32_extend16_s);
+                try self.op(op_i64_extend_i32_s);
+            },
+            5 => {
+                try self.op(op_i32_wrap_i64);
+                try self.op(op_i64_extend_i32_s);
+            },
+            else => {}, // UXTX / SXTX
+        }
+        if (insn.imm != 0) {
+            try self.i64c(insn.imm);
+            try self.op(op_i64_shl);
+        }
     }
 
     fn emitShiftedReg(self: *Emitter, rm: u8, kind: u8, amount: u8, size: u8) !void {
@@ -479,6 +520,22 @@ const Emitter = struct {
 
     // ---- memory ------------------------------------------------------------
 
+    fn emitAddrOf(self: *Emitter, insn: a64.Insn) !void {
+        if (!insn.reg_off) return self.emitAddr(insn.rn, insn.imm);
+        try self.getRegSp(insn.rn);
+        try self.getReg(insn.rm);
+        if (insn.opt == 2) {
+            try self.op(op_i32_wrap_i64);
+            try self.op(op_i64_extend_i32_u);
+        }
+        if (insn.imm != 0) {
+            try self.i64c(insn.imm);
+            try self.op(op_i64_shl);
+        }
+        try self.op(op_i64_add);
+        try self.op(op_i32_wrap_i64);
+    }
+
     fn emitAddr(self: *Emitter, rn: u8, imm: i64) !void {
         try self.getRegSp(rn);
         if (imm != 0) {
@@ -489,7 +546,7 @@ const Emitter = struct {
     }
 
     fn emitLoad(self: *Emitter, insn: a64.Insn) !void {
-        try self.emitAddr(insn.rn, insn.imm);
+        try self.emitAddrOf(insn);
         switch (insn.size) {
             8 => {
                 try self.byte(op_i64_load);
@@ -522,7 +579,7 @@ const Emitter = struct {
     }
 
     fn emitStore(self: *Emitter, insn: a64.Insn) !void {
-        try self.emitAddr(insn.rn, insn.imm);
+        try self.emitAddrOf(insn);
         try self.getReg(insn.rd);
         switch (insn.size) {
             8 => {
@@ -665,6 +722,15 @@ const Emitter = struct {
     fn emitInsn(self: *Emitter, insn: a64.Insn) !void {
         switch (insn.op) {
             .nop => {},
+            .adr => {
+                try self.i64c(@bitCast(insn.addr +% @as(u64, @bitCast(insn.imm))));
+                try self.set(insn.rd);
+            },
+            .adrp => {
+                const page = insn.addr & ~@as(u64, 0xFFF);
+                try self.i64c(@bitCast(page +% @as(u64, @bitCast(insn.imm))));
+                try self.set(insn.rd);
+            },
             .movz, .movn => {
                 try self.i64c(insn.imm);
                 try self.setReg(insn.rd, insn.size);
@@ -689,6 +755,25 @@ const Emitter = struct {
                 try self.op(op_i32_wrap_i64);
                 try self.op(op_i64_extend_i32_u);
                 try self.finish(insn.rd);
+            },
+            .and_i, .orr_i, .eor_i, .ands_i => {
+                try self.getRegSized(insn.rn, insn.size);
+                try self.set(T1);
+                try self.i64c(insn.imm);
+                try self.set(T2);
+                try self.get(T1);
+                try self.get(T2);
+                switch (insn.op) {
+                    .and_i, .ands_i => try self.op(op_i64_and),
+                    .orr_i => try self.op(op_i64_or),
+                    else => try self.op(op_i64_xor),
+                }
+                try self.set(T0);
+                if (insn.op == .ands_i) try self.emitLogicalFlags(insn.size);
+                if (insn.rd != 31) {
+                    try self.get(T0);
+                    try self.setReg(insn.rd, insn.size);
+                }
             },
             .lsl_imm, .lsr_imm, .asr_imm, .ror_imm => {
                 const kind: u8 = switch (insn.op) {
@@ -734,7 +819,11 @@ const Emitter = struct {
             .add_reg, .sub_reg, .adds_reg, .subs_reg, .and_reg, .orr_reg, .eor_reg, .ands_reg => {
                 try self.getRegSized(insn.rn, insn.size);
                 try self.set(T1);
-                try self.emitShiftedReg(insn.rm, insn.shift, @intCast(insn.imm), insn.size);
+                if (insn.reg_off) {
+                    try self.emitExtendedReg(insn);
+                } else {
+                    try self.emitShiftedReg(insn.rm, insn.shift, @intCast(insn.imm), insn.size);
+                }
                 try self.set(T2);
                 try self.get(T1);
                 try self.get(T2);
@@ -895,6 +984,7 @@ pub const TranslateStats = struct {
 pub fn emitModule(
     alloc: std.mem.Allocator,
     program: *const a64.Program,
+    img: *const image_layout.Layout,
     nargs: usize,
 ) !struct { bytes: []u8, stats: TranslateStats } {
     _ = nargs; // param arity is fixed at 3 for phase 3
@@ -903,7 +993,7 @@ pub fn emitModule(
     defer e.deinit();
 
     // prologue
-    try e.i64c(64 * 1024);
+    try e.i64c(@intCast(img.stack_top));
     try e.set(L_SP);
     try e.i32c(0);
     try e.set(L_PC);
@@ -984,13 +1074,13 @@ pub fn emitModule(
         try appendSection(&module, alloc, 3, sec.items);
     }
 
-    // memory section: 1 page min
+    // memory section: enough pages for image + stack
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
         try ulebList(&sec, alloc, 1);
         try sec.append(alloc, 0x00);
-        try ulebList(&sec, alloc, 1);
+        try ulebList(&sec, alloc, img.pages());
         try appendSection(&module, alloc, 5, sec.items);
     }
 
@@ -1032,6 +1122,40 @@ pub fn emitModule(
         try ulebList(&sec, alloc, @intCast(body_full.items.len));
         try sec.appendSlice(alloc, body_full.items);
         try appendSection(&module, alloc, 10, sec.items);
+    }
+
+    // data section: the relocated image, one segment per file-backed segment
+    {
+        var count: u32 = 0;
+        for (img.segments) |sg| {
+            if (sg.filesize > 0) count += 1;
+        }
+        var sec: std.ArrayList(u8) = .empty;
+        defer sec.deinit(alloc);
+        try ulebList(&sec, alloc, count);
+        for (img.segments) |sg| {
+            if (sg.filesize == 0) continue;
+            const start: usize = @intCast(sg.new_addr);
+            const len: usize = @intCast(sg.filesize);
+            try sec.append(alloc, 0x00); // active, memory 0
+            try sec.append(alloc, 0x41); // i32.const
+            var off = @as(i64, @intCast(sg.new_addr));
+            // signed LEB128
+            while (true) {
+                const b: u8 = @intCast(off & 0x7F);
+                off >>= 7;
+                const sign = (b & 0x40) != 0;
+                if ((off == 0 and !sign) or (off == -1 and sign)) {
+                    try sec.append(alloc, b);
+                    break;
+                }
+                try sec.append(alloc, b | 0x80);
+            }
+            try sec.append(alloc, 0x0B); // end
+            try ulebList(&sec, alloc, @intCast(len));
+            try sec.appendSlice(alloc, img.mem[start .. start + len]);
+        }
+        try appendSection(&module, alloc, 11, sec.items);
     }
 
     return .{

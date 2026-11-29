@@ -86,9 +86,23 @@ ARM semantic with an `if (divisor == 0)` producing 0, so the guard runs before
 the division that would trap. `INT64_MIN / -1` wraps instead of trapping, which
 the interpreter handles explicitly.
 
+### Image relocation (phase 3b)
+
+`__TEXT` lives at `0x100000000`; wasm32 tops out at 4 GiB. `src/image.zig`
+copies every non-`VM_PROT_NONE` segment to `0x1000 + (vmaddr - orig_base)`,
+keeps BSS-only segments in the address map, and rewrites absolute pointers from
+`LC_DYLD_CHAINED_FIXUPS` (`PTR_64` / `PTR_64_OFFSET`) or the classic
+`LC_DYLD_INFO` rebase opcode machine.
+
+`adr`/`adrp`/`add` are deliberately **not** patched: they are PC-relative, so
+translating the code at its new address makes them resolve correctly with no
+rewriting. That is the property that makes this cheap; it dies the moment
+anything computes an address from a stored absolute value, which is exactly
+what the chained fixups repair.
+
 ### Memory
 
-One 64 KiB wasm page. Guest `sp` starts at 65536 and grows down. Addresses are
+Enough 64 KiB pages for the relocated image plus a 64 KiB stack. Guest `sp` starts at 65536 and grows down. Addresses are
 `base64 + imm` wrapped to `i32`. The corpus binary's `__PAGEZERO` at
 `0x100000000` means absolute guest pointers do not fit wasm32 — irrelevant here
 because IP2PWA-001 has no pointers, and it is the first blocker for anything

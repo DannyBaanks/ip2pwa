@@ -15,11 +15,12 @@ it is not evidence.
 | 0 — artifact inspector | `DEMONSTRATED` on 4 real IPAs + 1 `.app` |
 | 1 — own corpus | `DEMONSTRATED` for IP2PWA-001 (arm64 / iOS 17 / cryptid 0) |
 | 2 — WINS-MachO reuse matrix | `DEMONSTRATED` as analysis (`docs/WINS_MACHO_MATRIX.md`) |
-| 3 — ARM64 → WASM | `DEMONSTRATED` for one function, 8 input vectors, O0 and O2 |
+| 3 — ARM64 → WASM | `DEMONSTRATED` for two functions, 14 input vectors, O0 and O2 |
+| 3b — image relocation | `DEMONSTRATED` (chained fixups + classic rebase), with a negative control that must diverge |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
-Objective-C dispatch, Metal, multi-function translation, heap.
+Objective-C dispatch, Metal, multi-function translation, heap, `bind` fixups.
 
 ## Quick start
 
@@ -36,15 +37,23 @@ interpreter and the translated WebAssembly, and compares all of them.
 
 ## What the gate proves
 
-One C function compiled to ARM64 for iOS is recovered from `__TEXT.__text`,
+C functions compiled to ARM64 for iOS are recovered from `__TEXT.__text`,
 decoded, translated to a WebAssembly module, and executed in a browser-capable
-runtime — with identical results to a native build of the same source.
+runtime — with identical results to a native build of the same source — after
+the image has been rebased from `0x100000000` into wasm32 address space with
+every absolute pointer rewritten.
 
 ```
 input (a,b,c)                      native    interp-O2    interp-O0   wasm-O2/O0
 7 11 13                            868205       868205       868205  868205/868205
 0 0 0                                4096         4096         4096    4096/4096
 -5 3 7                             834181       834181       834181  834181/834181
+
+2 0 0 (reads globals + a  28810        28810        28810   28810/28810
+       relocated pointer)
+
+negative control: the same module built with --no-relocate returns 33,
+not 28810. Relocation is not assumed to work: it is made to matter.
 ```
 
 Reproduce with `./tools/gate.sh`; the numbers are produced by running things,

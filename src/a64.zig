@@ -21,10 +21,16 @@ pub const Op = enum {
     orr_reg,
     eor_reg,
     ands_reg,
+    and_i,
+    orr_i,
+    eor_i,
+    ands_i,
     lsl_imm,
     lsr_imm,
     asr_imm,
     ror_imm,
+    adr,
+    adrp,
     movz,
     movn,
     movk,
@@ -69,6 +75,8 @@ pub const Insn = struct {
     cond: u8 = 0,
     size: u8 = 8,
     target: u64 = 0,
+    reg_off: bool = false,
+    opt: u8 = 3,
 
     pub fn isTerminator(self: Insn) bool {
         return switch (self.op) {
@@ -97,6 +105,49 @@ fn bit(w: u32, n: u5) u32 {
 
 fn mask(w: u32, m: u32, v: u32) bool {
     return (w & m) == v;
+}
+
+fn onesMask(n: u32) u64 {
+    if (n == 0) return 0;
+    if (n >= 64) return std.math.maxInt(u64);
+    return (@as(u64, 1) << @intCast(n)) - 1;
+}
+
+fn rorWidth(v: u64, r: u32, es: u32) u64 {
+    if (es >= 64) return std.math.rotr(u64, v, @as(u6, @intCast(r % 64)));
+    const m: u64 = (@as(u64, 1) << @intCast(es)) - 1;
+    const a = v & m;
+    const rr: u32 = r % es;
+    if (rr == 0) return a;
+    return ((a >> @intCast(rr)) | (a << @intCast(es - rr))) & m;
+}
+
+/// ARM `DecodeBitMasks` for logical immediates: N:imms:immr -> 64-bit mask.
+fn decodeBitMasks(sf: u1, n_bit: u1, imms: u6, immr: u6) ?u64 {
+    const x: u32 = (@as(u32, n_bit) << 6) | (@as(u32, ~imms) & 0x3F);
+    if (x == 0) return null;
+    var len: u32 = 0;
+    var i: u32 = 7;
+    while (i > 0) {
+        i -= 1;
+        if (((x >> @intCast(i)) & 1) != 0) {
+            len = i;
+            break;
+        }
+    }
+    const esize: u32 = @as(u32, 1) << @intCast(len);
+    if (sf == 0 and esize > 32) return null;
+    const levels: u32 = esize - 1;
+    const S: u32 = @as(u32, imms) & levels;
+    const R: u32 = @as(u32, immr) & levels;
+    if (S == levels) return null;
+    var welem: u64 = onesMask(S + 1);
+    welem = rorWidth(welem, R, esize);
+    var out: u64 = 0;
+    var k: u32 = 0;
+    while (k < 64) : (k += esize) out |= welem << @intCast(k);
+    if (sf == 0) out &= 0xFFFF_FFFF;
+    return out;
 }
 
 /// Decode one instruction word.
@@ -188,6 +239,44 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         return i;
     }
 
+    // ---- ADD/SUB extended register (bit21 = 1, Rm with extend/imm3)
+    if (mask(w, 0x1F200000, 0x0B200000)) {
+        const is_sub = bit(w, 30) == 1;
+        const set_flags = bit(w, 29) == 1;
+        i.op = if (is_sub)
+            (if (set_flags) Op.subs_reg else Op.sub_reg)
+        else
+            (if (set_flags) Op.adds_reg else Op.add_reg);
+        i.size = if (sf == 1) 8 else 4;
+        i.reg_off = true; // operand is extend(Rm) << imm3
+        i.opt = @intCast((w >> 13) & 7);
+        i.imm = @intCast((w >> 10) & 7);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        return i;
+    }
+
+    // ---- Logical immediate (AND/ORR/EOR/ANDS with bitmask)
+    if (mask(w, 0x1F800000, 0x12000000)) {
+        const opc: u2 = @intCast((w >> 29) & 3);
+        const n_bit: u1 = @intCast(bit(w, 22));
+        const immr: u6 = @intCast((w >> 16) & 0x3F);
+        const imms: u6 = @intCast((w >> 10) & 0x3F);
+        const v = decodeBitMasks(@intCast(sf), n_bit, imms, immr) orelse return error.Unsupported;
+        i.op = switch (opc) {
+            0 => Op.and_i,
+            1 => Op.orr_i,
+            2 => Op.eor_i,
+            3 => Op.ands_i,
+        };
+        i.size = if (sf == 1) 8 else 4;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        i.imm = @bitCast(v);
+        return i;
+    }
+
     // ---- Logical shifted register
     if (mask(w, 0x1F000000, 0x0A000000)) {
         const opc: u32 = (w >> 29) & 3;
@@ -204,6 +293,45 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.imm = @intCast((w >> 10) & 0x3F);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
+        return i;
+    }
+
+    // ---- ADR (PC-relative, non-page)
+    if (sf == 0 and mask(w, 0x1F000000, 0x10000000)) {
+        const immlo: u64 = (w >> 29) & 3;
+        const immhi: u64 = (w >> 5) & 0x7FFFF;
+        const imm21: u64 = (immhi << 2) | immlo;
+        i.op = .adr;
+        i.rd = @intCast(w & 0x1F);
+        i.imm = signExtend(imm21, 21);
+        return i;
+    }
+
+    // ---- LDR/STR (register offset, scaled)
+    if (mask(w, 0x3B200C00, 0x38200800)) {
+        const size_bits: u3 = @intCast((w >> 30) & 3);
+        const opc: u2 = @intCast((w >> 22) & 3);
+        const opt: u32 = (w >> 13) & 7;
+        const s_bit: u1 = @intCast(bit(w, 12));
+        i.size = @as(u8, 1) << size_bits;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        i.opt = @intCast(opt);
+        i.reg_off = true;
+        i.imm = if (s_bit == 1) @intCast(size_bits) else 0;
+        if (opc == 0) i.op = .str else if (opc == 1) i.op = .ldr else return error.Unsupported;
+        return i;
+    }
+
+    // ---- ADRP (PC-relative page)
+    if (sf == 1 and mask(w, 0x1F000000, 0x10000000)) {
+        const immlo: u64 = (w >> 29) & 3;
+        const immhi: u64 = (w >> 5) & 0x7FFFF;
+        const imm21: u64 = (immhi << 2) | immlo;
+        i.op = .adrp;
+        i.rd = @intCast(w & 0x1F);
+        i.imm = signExtend(imm21, 21) << 12;
         return i;
     }
 
@@ -571,8 +699,8 @@ fn setAddFlags(m: *Machine, a: u64, b: u64, res: u64, size: u8) void {
     m.flags.v = (sum & sign_mask) != 0;
 }
 
-pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u64) RunError!Machine {
-    var m = Machine{ .mem = mem, .sp = default_sp };
+pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64, step_limit: u64) RunError!Machine {
+    var m = Machine{ .mem = mem, .sp = stack_top };
     for (args, 0..) |a, k| {
         if (k >= 31) break;
         m.x[k] = a;
@@ -591,6 +719,13 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u6
 
         switch (insn.op) {
             .nop => {},
+            .adr => {
+                writeReg(&m, rd, insn.addr +% @as(u64, @bitCast(insn.imm)), 8);
+            },
+            .adrp => {
+                const page = insn.addr & ~@as(u64, 0xFFF);
+                writeReg(&m, rd, page +% @as(u64, @bitCast(insn.imm)), 8);
+            },
             .movz => {
                 const maskv: u64 = if (insn.size == 8) 0xFFFF_FFFF_FFFF_FFFF else 0xFFFF_FFFF;
                 writeReg(&m, rd, @as(u64, @bitCast(insn.imm)) & maskv, insn.size);
@@ -622,7 +757,10 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u6
             },
             .add_reg, .adds_reg, .sub_reg, .subs_reg, .and_reg, .orr_reg, .eor_reg, .ands_reg => {
                 const a = readReg(&m, rn, insn.size);
-                const b = shifter(readReg(&m, insn.rm, insn.size), insn.shift, @intCast(insn.imm), insn.size);
+                const b = if (insn.reg_off)
+                    extendedOperand(&m, insn)
+                else
+                    shifter(readReg(&m, insn.rm, insn.size), insn.shift, @intCast(insn.imm), insn.size);
                 const res: u64 = switch (insn.op) {
                     .add_reg, .adds_reg => a +% b,
                     .sub_reg, .subs_reg => a -% b,
@@ -645,6 +783,24 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u6
                     } else {
                         setSubFlags(&m, a, b, res, insn.size);
                     }
+                }
+                if (rd != 31) writeReg(&m, rd, res, insn.size);
+            },
+            .and_i, .orr_i, .eor_i, .ands_i => {
+                const a = readReg(&m, rn, insn.size);
+                const b: u64 = @bitCast(insn.imm);
+                const res: u64 = switch (insn.op) {
+                    .and_i, .ands_i => a & b,
+                    .orr_i => a | b,
+                    else => a ^ b,
+                };
+                if (insn.op == .ands_i) {
+                    const trunc = if (insn.size == 8) res else res & 0xFFFFFFFF;
+                    const sm: u64 = if (insn.size == 8) 0x8000_0000_0000_0000 else 0x8000_0000;
+                    m.flags.n = (trunc & sm) != 0;
+                    m.flags.z = trunc == 0;
+                    m.flags.c = false;
+                    m.flags.v = false;
                 }
                 if (rd != 31) writeReg(&m, rd, res, insn.size);
             },
@@ -730,7 +886,7 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u6
             },
             .ldr => {
                 const base_addr = readRegSp(&m, rn, 8);
-                const addr = base_addr +% @as(u64, @bitCast(insn.imm));
+                const addr = base_addr +% effectiveOffset(&m, insn);
                 const v = blk: {
                     if (insn.size == 8) {
                         const raw = try loadN(&m, addr, 8);
@@ -750,7 +906,7 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u6
             },
             .str => {
                 const base_addr = readRegSp(&m, rn, 8);
-                const addr = base_addr +% @as(u64, @bitCast(insn.imm));
+                const addr = base_addr +% effectiveOffset(&m, insn);
                 const v = readReg(&m, rd, insn.size);
                 var buf: [8]u8 = undefined;
                 std.mem.writeInt(u64, &buf, v, .little);
@@ -783,6 +939,29 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u6
             .ret => return m,
         }
     }
+}
+
+fn extendedOperand(m: *Machine, insn: Insn) u64 {
+    const v = readReg(m, insn.rm, 8);
+    const e: u64 = switch (insn.opt) {
+        0 => v & 0xFF,
+        1 => v & 0xFFFF,
+        2 => v & 0xFFFF_FFFF,
+        3 => @bitCast(@as(i64, @as(i8, @bitCast(@as(u8, @truncate(v)))))),
+        4 => @bitCast(@as(i64, @as(i16, @bitCast(@as(u16, @truncate(v)))))),
+        5 => @bitCast(@as(i64, @as(i32, @bitCast(@as(u32, @truncate(v)))))),
+        else => v, // UXTX / SXTX
+    };
+    const sh: u6 = @intCast(insn.imm);
+    return e << sh;
+}
+
+fn effectiveOffset(m: *Machine, insn: Insn) u64 {
+    if (!insn.reg_off) return @as(u64, @bitCast(insn.imm));
+    var idx = readReg(m, insn.rm, 8);
+    if (insn.opt == 2) idx &= 0xFFFFFFFF; // UXTW
+    const sh: u6 = @intCast(insn.imm);
+    return idx << sh;
 }
 
 fn readReg(m: *const Machine, r: u8, size: u8) u64 {

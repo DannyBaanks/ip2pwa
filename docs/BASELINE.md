@@ -38,38 +38,70 @@ whitelist (store/deflate), local-vs-central name match.
 
 ## Phase 3 — ARM64 → WASM
 
-Corpus: `corpus/001_pure_arithmetic/f.c`, compiled with
-`-target arm64-apple-ios17.0`, linked with `-platform_version ios 17.0 17.0`.
+Corpus compiled with `-target arm64-apple-ios17.0`, linked with
+`-platform_version ios 17.0 17.0`.
 
-| Artifact | Instructions | Blocks | wasm size |
-|---|---|---|---|
-| `f.macho` (`-O2`) | 40 | 1 | 882 B |
-| `f0.macho` (`-O0`) | 75 | 13 | 1231 B |
+| Artifact | Instructions | Blocks | Fixups | wasm size |
+|---|---|---|---|---|
+| `001` (`-O2`) | 40 | 1 | 0 | 33 887 B |
+| `001` (`-O0`) | 75 | 13 | 0 | 34 236 B |
+| `002` (`-O2`) | 17 | 1 | **2 (chained, PTR_64)** | 49 763 B |
+| `002` (`-O0`) | 30 | 1 | 2 | 49 958 B |
 
-The `-O0` artifact is the interesting one: 13 basic blocks, stack load/store,
-`subs w8,w8,#4`, `b.ge`, `tbz x8,#63`, `sxtw`, `udiv`.
+Module size grows because the relocated image is embedded as wasm data
+segments. `001`'s 882 B module was the pre-relocation build; the difference is
+the image, not overhead in the translated code.
 
-Gate result (`./tools/gate.sh`): **8 input vectors, 5 execution paths each**
-(native reference, interpreter O2, interpreter O0, wasm O2, wasm O0) — all equal,
-exit 0.
+Gate result (`./tools/gate.sh`, 7 s): **14 input vectors × 5 execution paths**
+(native reference, interpreter O2, interpreter O0, wasm O2, wasm O0) — all
+equal, exit 0.
 
 ```
-GATE PASSED: native == interpreter(O2,O0) == wasm(O2,O0) on 8 vectors
+GATE PASSED: native == interpreter(O2,O0) == wasm(O2,O0) on both corpora;
+negative control diverges
 ```
 
-Vectors were chosen to cross both source branches (`acc < 0` → `cneg`,
-`u > 0x123456789` → `eor`, else → `add`) so a compensating error cannot survive
-as "the one number matches".
+### Negative control (required to pass)
 
-### Instruction subset actually implemented (40 ops)
+`IP2PWA-002` dereferences a pointer that the linker stored as an absolute
+address. Built with `--no-relocate`:
 
-`add/sub/adds/subs` (imm + shifted reg), `and/orr/eor/ands` (shifted reg),
-`lsl/lsr/asr/ror` immediate, `movz/movn/movk`, `sxtw/uxtw`, `mul/madd/msub`,
-`umulh`, `udiv/sdiv`, `csel/csinc/csinv/csneg`, `ldr/str` (1/2/4/8 B),
-`b/b.cond/cbz/cbnz/tbz/tbnz`, `ret`, `nop`.
+```
+no-relocate = 33        native = 28810        DIVERGENT as required
+```
 
-Anything else: `error.Unsupported` + address + raw word, printed to stderr. No
-silent NOPs.
+The gate **fails** if that control ever matches. Otherwise "relocation works"
+could be an illusion caused by a pointer that happened to be reachable anyway.
+
+### Image relocation, measured
+
+`ip2pwa image corpus/002_memory_state/build/f.macho`:
+
+```
+orig_base=0x100000000 new_base=0x1000 fixups=2 fmt=2 pages=3 stack_top=0x21140
+      __TEXT 0x000100000000 -> 0x00001000  vmsize=0x8000 filesize=0x8000
+__DATA_CONST 0x000100008000 -> 0x00009000  vmsize=0x4000 filesize=0x4000
+      __DATA 0x00010000c000 -> 0x0000d000  vmsize=0x4000 filesize=0x0
+  __LINKEDIT 0x000100010000 -> 0x00011000  vmsize=0x140 filesize=0x140
+```
+
+`__DATA` is BSS-only (`filesize=0`) and still occupies address space — skipping
+it was a real bug found here. `__PAGEZERO` (`vmsize=0x100000000`,
+`initprot=VM_PROT_NONE`) must be skipped or the "image" becomes 4 GiB.
+
+`adrp`/`adr` need no patching: they are PC-relative, so decoding at the new
+address makes them correct by construction.
+
+### Instruction subset actually implemented (46 ops)
+
+`add/sub/adds/subs` (imm, shifted reg, extended reg), `and/orr/eor/ands`
+(shifted reg + bitmask immediate), `lsl/lsr/asr/ror` immediate,
+`adr/adrp`, `movz/movn/movk`, `sxtw/uxtw`, `mul/madd/msub`, `umulh`,
+`udiv/sdiv`, `csel/csinc/csinv/csneg`, `ldr/str` (1/2/4/8 B, unsigned offset,
+register offset and unscaled), `b/b.cond/cbz/cbnz/tbz/tbnz`, `ret`, `nop`.
+
+Anything else: `error.Unsupported` + address + raw word on stderr, exit
+non-zero. No silent NOPs.
 
 ## First blocker for anything bigger
 

@@ -3,6 +3,7 @@ const inspect = @import("inspect.zig");
 const a64 = @import("a64.zig");
 const wasm = @import("wasm.zig");
 const extract = @import("extract.zig");
+const image_mod = @import("image.zig");
 const parser = @import("macho/parser.zig");
 const json = @import("json.zig");
 
@@ -38,15 +39,26 @@ fn parseArgs(raw: []const u8, alloc: std.mem.Allocator) ![]u64 {
     return list.toOwnedSlice(alloc);
 }
 
-fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8) !struct { program: a64.Program, loc: extract.Location } {
+fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
+    for (args) |a| {
+        if (std.mem.eql(u8, a, name)) return true;
+    }
+    return false;
+}
+
+fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const [:0]const u8) !struct { program: a64.Program, loc: extract.Location, image: image_mod.Layout } {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, macho_path, ctx.alloc, .limited(512 * 1024 * 1024));
     const thin = parser.extractThinSlice(bytes) catch return error.NotAMachO;
     var parsed = try parser.parseInspect(ctx.alloc, thin);
     defer parsed.deinit();
 
     const loc = try extract.findFunction(ctx.alloc, &parsed, sym);
-    const program = try a64.decodeFunction(ctx.alloc, loc.code, loc.vaddr);
-    return .{ .program = program, .loc = loc };
+    // Relocate first: `adrp` is PC-relative, so the code must be decoded at its
+    // new address for globals to resolve inside wasm memory.
+    const img = try image_mod.load(ctx.alloc, &parsed, !hasFlag(args, "--no-relocate"));
+    const new_addr = image_mod.new_base + (loc.vaddr - img.orig_base);
+    const program = try a64.decodeFunction(ctx.alloc, loc.code, new_addr);
+    return .{ .program = program, .loc = loc, .image = img };
 }
 
 fn flagValue(args: []const [:0]const u8, name: []const u8) ?[]const u8 {
@@ -107,7 +119,7 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, cmd, "decode")) {
         const pair = try requirePathAndSym(ctx, args);
-        var lp = try loadProgram(ctx, pair.path, pair.sym);
+        var lp = try loadProgram(ctx, pair.path, pair.sym, args);
         defer lp.program.deinit();
         for (lp.program.insns) |insn| {
             var b: [256]u8 = undefined;
@@ -123,24 +135,45 @@ pub fn main(init: std.process.Init) !void {
         const pair = try requirePathAndSym(ctx, args);
         const args_raw = flagValue(args, "--args") orelse "0,0,0";
         const vals = try parseArgs(args_raw, arena);
-        var lp = try loadProgram(ctx, pair.path, pair.sym);
+        var lp = try loadProgram(ctx, pair.path, pair.sym, args);
         defer lp.program.deinit();
-        const mem = try arena.alloc(u8, 64 * 1024);
-        @memset(mem, 0);
-        const m = try a64.run(&lp.program, mem, vals, 1_000_000);
+        const m = try a64.run(&lp.program, lp.image.mem, vals, lp.image.stack_top, 10_000_000);
         var b: [256]u8 = undefined;
         const line = try std.fmt.bufPrint(&b, "interp result={d} steps={d}\n", .{ @as(i64, @bitCast(m.x[0])), m.steps });
         try ctx.stdout.writeStreamingAll(io, line);
         return;
     }
 
+    if (std.mem.eql(u8, cmd, "image")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, args[2], arena, .limited(512 * 1024 * 1024));
+        const thin = parser.extractThinSlice(bytes) catch return error.NotAMachO;
+        var parsed = try parser.parseInspect(arena, thin);
+        defer parsed.deinit();
+        const img = try image_mod.load(arena, &parsed, !hasFlag(args, "--no-relocate"));
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "orig_base=0x{x} new_base=0x{x} fixups={d} fmt={d} pages={d} stack_top=0x{x}\n", .{
+            img.orig_base, image_mod.new_base, img.fixups(), img.ptr_format, img.pages(), img.stack_top,
+        }));
+        for (img.segments) |sg| {
+            var c: [512]u8 = undefined;
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&c, "  {s:14} 0x{x:0>12} -> 0x{x:0>8}  vmsize=0x{x} filesize=0x{x}\n", .{
+                sg.name, sg.orig_addr, sg.new_addr, sg.vmsize, sg.filesize,
+            }));
+        }
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "translate")) {
         const pair = try requirePathAndSym(ctx, args);
         const out_dir = flagValue(args, "--out") orelse "dist";
-        var lp = try loadProgram(ctx, pair.path, pair.sym);
+        var lp = try loadProgram(ctx, pair.path, pair.sym, args);
         defer lp.program.deinit();
 
-        const mod = try wasm.emitModule(arena, &lp.program, 3);
+        const mod = try wasm.emitModule(arena, &lp.program, &lp.image, 3);
         var sha: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(mod.bytes, &sha, .{});
 
@@ -175,6 +208,20 @@ pub fn main(init: std.process.Init) !void {
         try o.kvInt("wasm_bytes", mod.bytes.len);
         try o.raw(",\n");
         try o.kvStr("wasm_sha256", try std.fmt.allocPrint(arena, "{x}", .{sha}));
+        try o.raw(",\n");
+        try o.kvInt("image_orig_base", lp.image.orig_base);
+        try o.raw(",\n");
+        try o.kvInt("image_new_base", image_mod.new_base);
+        try o.raw(",\n");
+        try o.kvInt("fixups_applied", lp.image.fixups());
+        try o.raw(",\n");
+        try o.kvInt("chained_fixups", lp.image.chained_fixups);
+        try o.raw(",\n");
+        try o.kvInt("classic_rebases", lp.image.classic_rebases);
+        try o.raw(",\n");
+        try o.kvInt("memory_pages", lp.image.pages());
+        try o.raw(",\n");
+        try o.kvInt("stack_top", lp.image.stack_top);
         try o.raw(",\n");
         try o.key("op_histogram");
         try o.raw("{");

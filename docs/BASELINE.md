@@ -208,6 +208,35 @@ largest closures:
 "need external" call into a dylib — that is bind resolution, the next wall, not
 a decoding bug. The 2493 undecodable do indirect calls (`blr`/`br`) or atomics.
 
+## Phase 3f — indirect calls (2026-11-29)
+
+`IP2PWA-005` calls three operations **only** through a function-pointer table;
+nothing names them. Their addresses live in `__DATA_CONST` as chained fixups,
+so they enter the closure from the relocation data, not from a `bl`.
+
+| Artifact | Instructions | Blocks | wasm |
+|---|---|---|---|
+| `005` `-O2` | 34 | 6 | 51 074 B |
+| `005` `-O0` | 63 | 9 | 51 537 B |
+
+Gate: 6 vectors × 5 paths, all equal (`7 1 0 → 56`, `7 0 0 → 22`, `7 2 0 → 6`,
+`9 2 0 → 22`, `-4 5 0 → -8`, `123456789 7 0 → 987654312`), both optimisation
+levels. Whole gate (001/002/004/005 + negative control) green.
+
+Added: `blr`/`br` (`call_indirect` + resolver), `smulh` (signed high multiply via
+`mulhu` with sign correction), `str`/`ldr` unscaled and pre/post-indexed.
+
+### What it unlocks, honestly
+
+```
+symbols=3450 closures_ok=498 needs_external=552 undecodable=2400
+```
+
+Only +14 closures over phase 3e (484 → 498). The reason is visible in the
+numbers: `needs_external` grew from 473 to 552 — once `blr` decodes, those
+functions are no longer "undecodable", they are functions whose indirect targets
+live in the Swift runtime. **Indirect dispatch is not the wall; symbols are.**
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

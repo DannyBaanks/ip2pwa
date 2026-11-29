@@ -33,6 +33,8 @@ const T1: u32 = 6;
 const T2: u32 = 7;
 const T3: u32 = 8;
 const T4: u32 = 9;
+const T5: u32 = 10;
+const T6: u32 = 11;
 
 const op_block: u8 = 0x02;
 const op_loop: u8 = 0x03;
@@ -40,6 +42,8 @@ const op_if: u8 = 0x04;
 const op_else: u8 = 0x05;
 const op_end: u8 = 0x0B;
 const op_br: u8 = 0x0C;
+const op_return: u8 = 0x0F;
+const op_call_indirect: u8 = 0x11;
 const op_call: u8 = 0x10;
 const op_drop: u8 = 0x1A;
 const op_select: u8 = 0x1B;
@@ -661,14 +665,9 @@ const Emitter = struct {
         try self.finish(r);
     }
 
-    fn emitUmulh(self: *Emitter, insn: a64.Insn) !void {
-        // T1=a T2=b T0=p0 T3=p1 T4=p2
-        try self.getReg(insn.rn);
-        try self.set(T1);
-        try self.getReg(insn.rm);
-        try self.set(T2);
+    /// High 64 bits of T1 * T2 (unsigned) -> T0. Clobbers T3, T4 only.
+    fn emitMulhuCore(self: *Emitter) !void {
         const m: i64 = 0xFFFFFFFF;
-
         try self.get(T1);
         try self.i64c(m);
         try self.byte(op_i64_and);
@@ -677,7 +676,6 @@ const Emitter = struct {
         try self.byte(op_i64_and);
         try self.byte(op_i64_mul);
         try self.set(T0); // p0
-
         try self.get(T1);
         try self.i64c(32);
         try self.byte(op_i64_shr_u);
@@ -686,7 +684,6 @@ const Emitter = struct {
         try self.byte(op_i64_and);
         try self.byte(op_i64_mul);
         try self.set(T3); // p1
-
         try self.get(T1);
         try self.i64c(m);
         try self.byte(op_i64_and);
@@ -695,7 +692,6 @@ const Emitter = struct {
         try self.byte(op_i64_shr_u);
         try self.byte(op_i64_mul);
         try self.set(T4); // p2
-
         // mid = (p0>>32) + (p1&m) + (p2&m)
         try self.get(T0);
         try self.i64c(32);
@@ -709,7 +705,6 @@ const Emitter = struct {
         try self.byte(op_i64_and);
         try self.byte(op_i64_add);
         try self.set(T0);
-
         // hi = p3 + (p1>>32) + (p2>>32) + (mid>>32)
         try self.get(T1);
         try self.i64c(32);
@@ -730,6 +725,77 @@ const Emitter = struct {
         try self.i64c(32);
         try self.byte(op_i64_shr_u);
         try self.byte(op_i64_add);
+        try self.set(T0);
+    }
+
+    /// (a*b) >> 64, signed. mulhu(|a|,|b|) then correct: hi -= (neg_a?|b|:0),
+    /// hi -= (neg_b?|a|:0), negate when exactly one operand was negative.
+    fn emitSmulh(self: *Emitter, insn: a64.Insn) !void {
+        try self.getReg(insn.rn);
+        try self.set(T1);
+        try self.getReg(insn.rm);
+        try self.set(T2);
+        // T5 = mask(a<0), T6 = mask(b<0)
+        try self.get(T1);
+        try self.i64c(0);
+        try self.byte(op_i64_lt_s);
+        try self.byte(op_i64_extend_i32_s);
+        try self.set(T5);
+        try self.get(T2);
+        try self.i64c(0);
+        try self.byte(op_i64_lt_s);
+        try self.byte(op_i64_extend_i32_s);
+        try self.set(T6);
+        // |a| = (a ^ m) - m
+        try self.get(T1);
+        try self.get(T5);
+        try self.byte(op_i64_xor);
+        try self.get(T5);
+        try self.byte(op_i64_sub);
+        try self.set(T1);
+        try self.get(T2);
+        try self.get(T6);
+        try self.byte(op_i64_xor);
+        try self.get(T6);
+        try self.byte(op_i64_sub);
+        try self.set(T2);
+
+        try self.emitMulhuCore();
+
+        // hi -= mask_a & |b|
+        try self.get(T0);
+        try self.get(T5);
+        try self.get(T2);
+        try self.byte(op_i64_and);
+        try self.byte(op_i64_sub);
+        try self.set(T0);
+        // hi -= mask_b & |a|
+        try self.get(T0);
+        try self.get(T6);
+        try self.get(T1);
+        try self.byte(op_i64_and);
+        try self.byte(op_i64_sub);
+        try self.set(T0);
+        // negate when signs differ: (hi ^ m) - m with m = mask_a ^ mask_b
+        try self.get(T0);
+        try self.get(T5);
+        try self.get(T6);
+        try self.byte(op_i64_xor);
+        try self.byte(op_i64_xor);
+        try self.get(T5);
+        try self.get(T6);
+        try self.byte(op_i64_xor);
+        try self.byte(op_i64_sub);
+        try self.finish(insn.rd);
+    }
+
+    fn emitUmulh(self: *Emitter, insn: a64.Insn) !void {
+        try self.getReg(insn.rn);
+        try self.set(T1);
+        try self.getReg(insn.rm);
+        try self.set(T2);
+        try self.emitMulhuCore();
+        try self.get(T0);
         try self.finish(insn.rd);
     }
 
@@ -926,6 +992,7 @@ const Emitter = struct {
             },
             .udiv, .sdiv => try self.emitDiv(insn),
             .umulh => try self.emitUmulh(insn),
+            .smulh => try self.emitSmulh(insn),
             .csel, .csinc, .csinv, .csneg => {
                 try self.getRegSized(insn.rn, insn.size);
                 try self.getRegSized(insn.rm, insn.size);
@@ -952,7 +1019,7 @@ const Emitter = struct {
             .ldp, .stp => try self.emitPair(insn),
             .ldr => try self.emitLoad(insn),
             .str => try self.emitStore(insn),
-            .b, .bl, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => return error.Unsupported,
+            .b, .bl, .br, .blr, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => return error.Unsupported,
         }
     }
 };
@@ -1014,7 +1081,7 @@ fn emitTerminator(
                 try e.i64c(@bitCast(insn.addr + 4));
                 try e.storeSlot(30);
                 try e.byte(op_call);
-                try e.uleb(1 + tgt_fn);
+                try e.uleb(2 + tgt_fn);
                 try e.brTo(e.exit_depth);
                 return;
             }
@@ -1024,13 +1091,36 @@ fn emitTerminator(
             try e.set(L_PC);
             try e.brTo(e.loop_depth);
         },
+        .blr => {
+            try e.i64c(@bitCast(insn.addr + 4));
+            try e.storeSlot(30);
+            try e.getReg(insn.rn);
+            try e.byte(op_call);
+            try e.uleb(1); // resolve(addr) -> table index
+            try e.byte(op_call_indirect);
+            try e.uleb(1); // type (void)->(void)
+            try e.uleb(0); // table 0
+            const ft = try blockOrdinal(blocks, next_insn);
+            try e.i32c(@intCast(ft));
+            try e.set(L_PC);
+            try e.brTo(e.loop_depth);
+        },
+        .br => {
+            try e.getReg(insn.rn);
+            try e.byte(op_call);
+            try e.uleb(1);
+            try e.byte(op_call_indirect);
+            try e.uleb(1);
+            try e.uleb(0);
+            try e.brTo(e.exit_depth);
+        },
         .bl => {
             const callee = program.funcAt(insn.target) orelse return error.Unsupported;
             // x30 = return address, faithful to the architecture
             try e.i64c(@bitCast(insn.addr + 4));
             try e.storeSlot(30);
             try e.byte(op_call);
-            try e.uleb(1 + callee);
+            try e.uleb(2 + callee);
             // a call ends the block: continue at the instruction after it
             const ft = try blockOrdinal(blocks, next_insn);
             try e.i32c(@intCast(ft));
@@ -1154,7 +1244,7 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, 2);
+        try ulebList(&sec, alloc, 3);
         try sec.append(alloc, 0x60);
         try ulebList(&sec, alloc, 3);
         try sec.appendSlice(alloc, &[_]u8{ 0x7E, 0x7E, 0x7E });
@@ -1163,6 +1253,11 @@ pub fn emitModule(
         try sec.append(alloc, 0x60);
         try ulebList(&sec, alloc, 0);
         try ulebList(&sec, alloc, 0);
+        try sec.append(alloc, 0x60);
+        try ulebList(&sec, alloc, 1);
+        try sec.append(alloc, 0x7E);
+        try ulebList(&sec, alloc, 1);
+        try sec.append(alloc, 0x7F);
         try appendSection(&module, alloc, 1, sec.items);
     }
 
@@ -1170,11 +1265,23 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, @intCast(program.funcs.len + 1));
-        try ulebList(&sec, alloc, 0);
+        try ulebList(&sec, alloc, @intCast(program.funcs.len + 2));
+        try ulebList(&sec, alloc, 0); // trampoline
+        try ulebList(&sec, alloc, 2); // resolve
         var i: usize = 0;
         while (i < program.funcs.len) : (i += 1) try ulebList(&sec, alloc, 1);
         try appendSection(&module, alloc, 3, sec.items);
+    }
+
+    // table: one entry per guest function (indirect call targets)
+    {
+        var sec: std.ArrayList(u8) = .empty;
+        defer sec.deinit(alloc);
+        try ulebList(&sec, alloc, 1);
+        try sec.append(alloc, 0x70); // funcref
+        try sec.append(alloc, 0x00);
+        try ulebList(&sec, alloc, @intCast(program.funcs.len));
+        try appendSection(&module, alloc, 4, sec.items);
     }
 
     // memory
@@ -1203,11 +1310,26 @@ pub fn emitModule(
         try appendSection(&module, alloc, 7, sec.items);
     }
 
+    // element segment: table[k] = wasm function 2 + k
+    {
+        var sec: std.ArrayList(u8) = .empty;
+        defer sec.deinit(alloc);
+        try ulebList(&sec, alloc, 1);
+        try ulebList(&sec, alloc, 0); // table 0
+        try sec.append(alloc, 0x41);
+        try slebList(&sec, alloc, 0);
+        try sec.append(alloc, 0x0B);
+        try ulebList(&sec, alloc, @intCast(program.funcs.len));
+        var i: usize = 0;
+        while (i < program.funcs.len) : (i += 1) try ulebList(&sec, alloc, @intCast(2 + i));
+        try appendSection(&module, alloc, 9, sec.items);
+    }
+
     // code
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, @intCast(bodies.items.len + 1));
+        try ulebList(&sec, alloc, @intCast(bodies.items.len + 2));
 
         // trampoline
         {
@@ -1235,13 +1357,38 @@ pub fn emitModule(
             try ulebList(&b, alloc, 0);
             // call root
             try b.append(alloc, op_call);
-            try ulebList(&b, alloc, 1);
+            try ulebList(&b, alloc, 2);
             // return x0
             try b.append(alloc, op_i32_const);
             try ulebList(&b, alloc, reg_base);
             try b.append(alloc, op_i64_load);
             try ulebList(&b, alloc, 3);
             try ulebList(&b, alloc, 0);
+            try b.append(alloc, op_end);
+            try ulebList(&sec, alloc, @intCast(b.items.len));
+            try sec.appendSlice(alloc, b.items);
+        }
+
+        // resolve: guest address -> table index, -1 when unknown (traps honestly)
+        {
+            var b: std.ArrayList(u8) = .empty;
+            defer b.deinit(alloc);
+            try ulebList(&b, alloc, 0); // no locals
+            for (program.funcs, 0..) |f, k| {
+                try b.append(alloc, op_local_get);
+                try ulebList(&b, alloc, 0);
+                try b.append(alloc, op_i64_const);
+                try slebList(&b, alloc, @bitCast(f.addr));
+                try b.append(alloc, op_i64_eq);
+                try b.append(alloc, op_if);
+                try b.append(alloc, 0x40);
+                try b.append(alloc, op_i32_const);
+                try slebList(&b, alloc, @intCast(k));
+                try b.append(alloc, op_return);
+                try b.append(alloc, op_end);
+            }
+            try b.append(alloc, op_i32_const);
+            try slebList(&b, alloc, -1);
             try b.append(alloc, op_end);
             try ulebList(&sec, alloc, @intCast(b.items.len));
             try sec.appendSlice(alloc, b.items);
@@ -1254,7 +1401,7 @@ pub fn emitModule(
             try ulebList(&b, alloc, 2);
             try ulebList(&b, alloc, 5);
             try b.append(alloc, 0x7F);
-            try ulebList(&b, alloc, 5);
+            try ulebList(&b, alloc, 7);
             try b.append(alloc, 0x7E);
             try b.appendSlice(alloc, body);
             try ulebList(&sec, alloc, @intCast(b.items.len));

@@ -40,6 +40,10 @@ pub const Layout = struct {
     chained_fixups: usize,
     classic_rebases: usize,
     bounds_zeroed: usize,
+    /// Pointers rewritten by fixups that landed inside __TEXT. Many are function
+    /// addresses stored in tables; the program builder keeps those that match a
+    /// symbol. Strings also live in __TEXT, hence the filtering.
+    text_roots: []u64,
     ptr_format: u16,
     addr_overflow: bool,
 
@@ -146,6 +150,17 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
     var chained: usize = 0;
     var classic: usize = 0;
     var bounds: usize = 0;
+    var roots: std.ArrayList(u64) = .empty;
+    defer roots.deinit(alloc);
+
+    var text_lo: u64 = 0;
+    var text_hi: u64 = 0;
+    for (segs[0..nseg]) |sg| {
+        if (std.mem.eql(u8, sg.name, "__TEXT")) {
+            text_lo = sg.new_addr;
+            text_hi = sg.new_addr + sg.vmsize;
+        }
+    }
     var fmt: u16 = 0;
 
     // 3a. chained fixups
@@ -211,6 +226,9 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
                         new_base + (target -% orig_base);
 
                     std.mem.writeInt(u64, mem[a..][0..8], slid, .little);
+                    if (slid >= text_lo and slid < text_hi and text_hi > text_lo) {
+                        roots.append(alloc, slid - new_base + orig_base) catch {};
+                    }
                     chained += 1;
                     if (next == 0) break;
                     off_in_image += next * 4;
@@ -246,6 +264,7 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
         .chained_fixups = chained,
         .classic_rebases = classic,
         .bounds_zeroed = bounds,
+        .text_roots = roots.toOwnedSlice(alloc) catch &.{},
         .ptr_format = fmt,
         .addr_overflow = overflow,
     };

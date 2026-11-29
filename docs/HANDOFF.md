@@ -50,8 +50,13 @@ constants (plus `__DATA*`), and the probe should drop to a few KB. Do not skip
 - Recursion and tail calls (`b` to another function entry) work; verified by
   `corpus/004_multi_function` and by 484 closures found in ISyWebKit.
 
-Next in this line: indirect calls (`blr` → `call_indirect` with a jump table)
-and atomics (`casp`/`ldaxr`). Both are needed before real Swift bodies decode.
+Indirect calls (`blr`/`br`) are done too: `call_indirect` against a resolver,
+with function pointers sourced from relocation data behind `--roots`.
+
+Measured effect: 484 → 498 closures. Small on purpose — the new failures are
+`needs_external`, not decoding. **The next real wall is symbol resolution**
+(binds), not more instructions. Atomics (`casp`, `ldaxr/stlxr`) remain
+unsupported and will block anything with shared state.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

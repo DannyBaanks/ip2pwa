@@ -38,14 +38,16 @@ build_corpus() {
 MISMATCHES=0
 
 run_corpus() {
-  local name="$1" dir="$2" sym="$3"
-  shift 3
+  local name="$1" dir="$2" sym="$3" flags="${4:-}"
+  shift 4
   local b="$dir/build"
   echo
   echo "== $name =="
   build_corpus "$dir"
-  "$TOOL" translate "$b/f.macho"  --sym "$sym" --out "$OUT/$name/o2" || fail "translate O2 $name"
-  "$TOOL" translate "$b/f0.macho" --sym "$sym" --out "$OUT/$name/o0" || fail "translate O0 $name"
+  # shellcheck disable=SC2086
+  "$TOOL" translate "$b/f.macho"  --sym "$sym" --out "$OUT/$name/o2" $flags || fail "translate O2 $name"
+  # shellcheck disable=SC2086
+  "$TOOL" translate "$b/f0.macho" --sym "$sym" --out "$OUT/$name/o0" $flags || fail "translate O0 $name"
 
   printf '%-30s %13s %13s %13s %13s\n' "input" "native" "interp-O2" "interp-O0" "wasm-O2/O0"
   printf '%s\n' "-------------------------------------------------------------------------------------"
@@ -53,8 +55,10 @@ run_corpus() {
     set -- $v
     local nat i2 i0 w2 w0 st
     nat=$("$b/ref" "$1" "$2" "$3") || fail "native run $v"
-    i2=$("$TOOL" interp "$b/f.macho"  --sym "$sym" --args "$1,$2,$3" | sed -n 's/.*result=\([-0-9]*\).*/\1/p')
-    i0=$("$TOOL" interp "$b/f0.macho" --sym "$sym" --args "$1,$2,$3" | sed -n 's/.*result=\([-0-9]*\).*/\1/p')
+    # shellcheck disable=SC2086
+    i2=$("$TOOL" interp "$b/f.macho"  --sym "$sym" --args "$1,$2,$3" $flags | sed -n 's/.*result=\([-0-9]*\).*/\1/p')
+    # shellcheck disable=SC2086
+    i0=$("$TOOL" interp "$b/f0.macho" --sym "$sym" --args "$1,$2,$3" $flags | sed -n 's/.*result=\([-0-9]*\).*/\1/p')
     w2=$(node "$ROOT/tools/run_wasm.mjs" "$OUT/$name/o2/program.wasm" "$1" "$2" "$3" 2>&1)
     w0=$(node "$ROOT/tools/run_wasm.mjs" "$OUT/$name/o0/program.wasm" "$1" "$2" "$3" 2>&1)
     st="ok"
@@ -65,7 +69,7 @@ run_corpus() {
   done
 }
 
-run_corpus "IP2PWA-001 pure arithmetic" "$ROOT/corpus/001_pure_arithmetic" ip2pwa_calc \
+run_corpus "IP2PWA-001 pure arithmetic" "$ROOT/corpus/001_pure_arithmetic" ip2pwa_calc "" \
   "7 11 13" \
   "0 0 0" \
   "-5 3 7" \
@@ -75,7 +79,7 @@ run_corpus "IP2PWA-001 pure arithmetic" "$ROOT/corpus/001_pure_arithmetic" ip2pw
   "4294967296 65535 3" \
   "1000003 1000003 1000003"
 
-run_corpus "IP2PWA-002 memory and state" "$ROOT/corpus/002_memory_state" ip2pwa_state \
+run_corpus "IP2PWA-002 memory and state" "$ROOT/corpus/002_memory_state" ip2pwa_state "" \
   "2 0 0" \
   "0 0 0" \
   "1 0 0" \
@@ -83,13 +87,21 @@ run_corpus "IP2PWA-002 memory and state" "$ROOT/corpus/002_memory_state" ip2pwa_
   "-1 0 0" \
   "1000007 0 0"
 
-run_corpus "IP2PWA-004 multi-function" "$ROOT/corpus/004_multi_function" ip2pwa_chain \
+run_corpus "IP2PWA-004 multi-function" "$ROOT/corpus/004_multi_function" ip2pwa_chain "" \
   "7 11 0" \
   "5 9 0" \
   "0 0 0" \
   "-3 4 0" \
   "1000003 6 0" \
   "1 1 0"
+
+run_corpus "IP2PWA-005 indirect calls" "$ROOT/corpus/005_indirect_call" ip2pwa_indirect "--roots" \
+  "7 1 0" \
+  "7 0 0" \
+  "7 2 0" \
+  "9 2 0" \
+  "-4 5 0" \
+  "123456789 7 0"
 
 # ---- negative control: relocation must matter --------------------------------
 echo
@@ -108,7 +120,7 @@ fi
 
 echo
 if [[ $MISMATCHES -eq 0 ]]; then
-  echo "GATE PASSED: native == interpreter(O2,O0) == wasm(O2,O0) on both corpora; negative control diverges"
+  echo "GATE PASSED: native == interpreter(O2,O0) == wasm(O2,O0) on every corpus; negative control diverges"
   exit 0
 fi
 echo "GATE FAILED: $MISMATCHES problem(s)" >&2

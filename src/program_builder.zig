@@ -118,6 +118,37 @@ fn decodeCfg(
     return list.toOwnedSlice(alloc);
 }
 
+/// Functions whose address is taken (`adrp`+`add` pair) must enter the closure:
+/// an indirect call can land on them without any `bl` pointing there.
+fn addAddressTaken(
+    alloc: std.mem.Allocator,
+    insns: []const a64.Insn,
+    text_lo: u64,
+    text_hi: u64,
+    new_base: u64,
+    orig_base: u64,
+    queue: *std.ArrayList(u64),
+) !void {
+    var i: usize = 0;
+    while (i + 1 < insns.len) : (i += 1) {
+        const a = insns[i];
+        if (a.op != .adrp) continue;
+        const page = (a.addr & ~@as(u64, 0xFFF)) +% @as(u64, @bitCast(a.imm));
+        var j = i + 1;
+        while (j < insns.len and j <= i + 4) : (j += 1) {
+            const b = insns[j];
+            if (b.op == .add_imm and b.rn == a.rd) {
+                const target = page +% @as(u64, @bitCast(b.imm));
+                if (target >= text_lo and target < text_hi) {
+                    try queue.append(alloc, target - new_base + orig_base);
+                }
+                break;
+            }
+            if (b.isTerminator()) break;
+        }
+    }
+}
+
 /// Build the call closure rooted at `entry_guest`, decoding at `guest + slide`.
 pub fn build(
     alloc: std.mem.Allocator,
@@ -125,6 +156,7 @@ pub fn build(
     entry_guest: u64,
     orig_base: u64,
     new_base: u64,
+    extra_roots: []const u64,
 ) !a64.Program {
     // guest address -> address inside wasm linear memory
     const slid = struct {
@@ -185,9 +217,19 @@ pub fn build(
     defer done.deinit();
     var queue: std.ArrayList(u64) = .empty;
     defer queue.deinit(alloc);
+    var head: usize = 0;
 
+    // FIFO, so the entry function is always funcs[0]: the wasm trampoline calls
+    // it by index.
     try queue.append(alloc, entry_guest);
-    while (queue.pop()) |guest_addr| {
+    // Function pointers found in relocated data: keep only real symbol starts,
+    // so a string constant in __cstring is not mistaken for code.
+    for (extra_roots) |r| {
+        if (std.mem.indexOfScalar(u64, syms.items, r) != null) try queue.append(alloc, r);
+    }
+    while (head < queue.items.len) {
+        const guest_addr = queue.items[head];
+        head += 1;
         if (done.contains(guest_addr)) continue;
         if (funcs.items.len >= max_functions) return Error.TooManyFunctions;
         if (insns.items.len >= max_insns) return Error.TooManyFunctions;
@@ -224,6 +266,16 @@ pub fn build(
             .len = blen,
             .end_addr = slid(window_guest, orig_base, new_base),
         });
+
+        try addAddressTaken(
+            alloc,
+            body,
+            slid(text.addr, orig_base, new_base),
+            slid(text_end, orig_base, new_base),
+            new_base,
+            orig_base,
+            &queue,
+        );
 
         for (calls.items) |target| {
             if (target < slid(text.addr, orig_base, new_base) or target >= slid(text_end, orig_base, new_base)) {

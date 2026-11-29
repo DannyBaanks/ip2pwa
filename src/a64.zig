@@ -42,6 +42,7 @@ pub const Op = enum {
     sdiv,
     msub,
     umulh,
+    smulh,
     csel,
     csinc,
     csinv,
@@ -52,6 +53,8 @@ pub const Op = enum {
     stp,
     b,
     bl,
+    br,
+    blr,
     bcond,
     cbz,
     cbnz,
@@ -83,7 +86,7 @@ pub const Insn = struct {
 
     pub fn isTerminator(self: Insn) bool {
         return switch (self.op) {
-            .b, .bl, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => true,
+            .b, .bl, .br, .blr, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => true,
             else => false,
         };
     }
@@ -174,6 +177,18 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         const imm26: u32 = w & 0x03FFFFFF;
         i.op = if (bit(w, 31) == 1) .bl else .b;
         i.target = @bitCast(@as(i64, @bitCast(addr)) +% (signExtend(imm26, 26) * 4));
+        return i;
+    }
+
+    // ---- BR / BLR (indirect)
+    if (mask(w, 0xFFFFFC1F, 0xD61F0000)) {
+        i.op = .br;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        return i;
+    }
+    if (mask(w, 0xFFFFFC1F, 0xD63F0000)) {
+        i.op = .blr;
+        i.rn = @intCast((w >> 5) & 0x1F);
         return i;
     }
 
@@ -468,6 +483,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
                     i.op = .madd;
                 }
             },
+            2 => i.op = .smulh,
             6 => i.op = .umulh,
             else => return error.Unsupported,
         }
@@ -882,6 +898,12 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 const prod = if (insn.size == 8) a *% b else (a & 0xFFFFFFFF) *% (b & 0xFFFFFFFF);
                 writeReg(&m, rd, acc -% prod, insn.size);
             },
+            .smulh => {
+                const sa: i64 = @bitCast(readReg(&m, rn, 8));
+                const sb: i64 = @bitCast(readReg(&m, insn.rm, 8));
+                const p: i128 = @as(i128, sa) * @as(i128, sb);
+                writeReg(&m, rd, @truncate(@as(u128, @bitCast(p)) >> 64), 8);
+            },
             .umulh => {
                 const a = readReg(&m, rn, 8);
                 const b = readReg(&m, insn.rm, 8);
@@ -971,6 +993,17 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
             },
             .b => {
                 m.pc = (program.insnIndexAt(insn.target)) orelse return error.OutOfBounds;
+            },
+            .br => {
+                const t = readReg(&m, insn.rn, 8);
+                m.pc = program.insnIndexAt(t) orelse return error.OutOfBounds;
+            },
+            .blr => {
+                if (depth >= max_call_depth) return error.CallStackOverflow;
+                ret_stack[depth] = pc_next;
+                depth += 1;
+                const t = readReg(&m, insn.rn, 8);
+                m.pc = program.insnIndexAt(t) orelse return error.OutOfBounds;
             },
             .bl => {
                 if (depth >= max_call_depth) return error.CallStackOverflow;

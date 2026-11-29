@@ -20,6 +20,7 @@ it is not evidence.
 | 3c — real app artifact | `DEMONSTRATED` on the ISyWebKit IPA: a function compiled inside the shipped app, translated and executed inside the ISyMusic PWA |
 | 3d — inspector in the browser | `DEMONSTRATED`: the same Zig inspector, compiled to wasm32, opens any `.ipa` inside ISyMusic and its verdict matches the CLI |
 | 3e — multi-function | `DEMONSTRATED`: call closure over `bl`, recursion, tail calls and `stp`/`ldp` prologues; on ISyWebKit 345 leaves become 484 translatable closures |
+| 3f — indirect calls | `DEMONSTRATED`: `blr`/`br` via `call_indirect` with an address→table resolver; function pointers taken from relocated data with `--roots` |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -112,6 +113,17 @@ Design: registers live in a 32-slot file in linear memory between the image and
 the stack, so a guest `bl` is a plain wasm `call` and caller/callee-saved
 behaviour falls out of the guest code instead of being re-implemented. Blocks
 are still dispatched by `pc`; a call ends its block and continues in the next.
+
+## Indirect calls
+
+`blr Xn` becomes `call $resolve` + `call_indirect`. `$resolve` maps a guest
+address to a table index by comparison and returns -1 for anything unknown, so
+a call to an untranslated target **traps** instead of doing nothing.
+
+Targets that only exist as function pointers (a `static fn table[]`) are taken
+from the relocation data, filtered to real symbol starts. That is opt-in with
+`--roots`: in a large app the root set is unbounded and pulling it in silently
+would turn a translation into half the binary without anyone noticing.
 
 ## Layout
 

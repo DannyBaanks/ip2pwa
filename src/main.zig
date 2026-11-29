@@ -15,7 +15,7 @@ const usage =
     \\  ip2pwa inspect <app.ipa|App.app> [--out <dir>]
     \\  ip2pwa decode  <macho> --sym <name>
     \\  ip2pwa interp  <macho> --sym <name> --args a,b,c
-    \\  ip2pwa translate <macho> --sym <name> --args a,b,c [--out <dir>]
+    \\  ip2pwa translate <macho> --sym <name> [--args a,b,c] [--out <dir>] [--roots]
     \\  ip2pwa version
     \\
     \\Phase 0 inspects an artifact without executing it. Verdicts describe
@@ -98,7 +98,11 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
         loc = next;
     }
 
-    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base);
+    // Function pointers found in relocated data are opt-in: in a large app the
+    // root set is unbounded, and pulling it in silently is how a translation
+    // turns into "half the binary" without anyone noticing.
+    const roots: []const u64 = if (hasFlag(args, "--roots")) img.text_roots else &.{};
+    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots);
     return .{ .program = program, .loc = loc, .image = img };
 }
 
@@ -355,7 +359,7 @@ pub fn main(init: std.process.Init) !void {
             const name = nz[0..e];
             total += 1;
 
-            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base) catch |err| {
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}) catch |err| {
                 switch (err) {
                     error.CallTargetOutsideImage, error.BranchOutsideFunction => failed_outside += 1,
                     else => failed_decode += 1,

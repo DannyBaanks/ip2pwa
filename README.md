@@ -22,6 +22,7 @@ it is not evidence.
 | 3e — multi-function | `DEMONSTRATED`: call closure over `bl`, recursion, tail calls and `stp`/`ldp` prologues; on ISyWebKit 345 leaves become 484 translatable closures |
 | 3f — indirect calls | `DEMONSTRATED`: `blr`/`br` via `call_indirect` with an address→table resolver; function pointers taken from relocated data with `--roots` |
 | 3g — atomics | `DEMONSTRATED` (single-threaded): `ldxr/stxr` (store always reports success), `ldar/stlr`, `clrex`, sign-extending loads |
+| 3h — symbol resolution | `DEMONSTRATED`: imports table + `__stubs` → names; unshimmed symbols become explicit trap stubs instead of an abort |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -125,6 +126,21 @@ Targets that only exist as function pointers (a `static fn table[]`) are taken
 from the relocation data, filtered to real symbol starts. That is opt-in with
 `--roots`: in a large app the root set is unbounded and pulling it in silently
 would turn a translation into half the binary without anyone noticing.
+
+## Symbol resolution
+
+`ip2pwa` reads `LC_DYLD_CHAINED_FIXUPS`' imports table and walks `__TEXT,__stubs`
+(`adrp`/`ldr`/`br`) to learn which import each stub jumps to. A `bl` to a stub is
+no longer "unknown address": it is a named dependency.
+
+Retain/release family gets an **empty** wasm body (identity under a runtime that
+never frees: the argument is already in `x0`). Everything else gets a stub that
+traps, so calling an unimplemented symbol fails loudly and the name is recorded
+in `translate.json`.
+
+Measured on ISyWebKit: **994 translatable closures** (was 498), of which **709**
+need only identity shims, 36 hit a genuinely unknown name, 2420 still use
+instructions we do not decode.
 
 ## Layout
 

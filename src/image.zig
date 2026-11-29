@@ -20,6 +20,8 @@ pub const stack_bytes: u64 = 64 * 1024;
 /// so translated functions can share a register file across calls.
 pub const regfile_bytes: u64 = 32 * 8;
 
+pub const BindSlot = struct { addr: u64, ordinal: u32 };
+
 pub const Seg = struct {
     name: []const u8,
     orig_addr: u64,
@@ -40,6 +42,9 @@ pub const Layout = struct {
     chained_fixups: usize,
     classic_rebases: usize,
     bounds_zeroed: usize,
+    /// Bound pointers seen while walking fixups: where they live and which
+    /// import ordinal they carry. Binds.zig turns these into symbol names.
+    bind_slots: []BindSlot,
     /// Pointers rewritten by fixups that landed inside __TEXT. Many are function
     /// addresses stored in tables; the program builder keeps those that match a
     /// symbol. Strings also live in __TEXT, hence the filtering.
@@ -150,6 +155,8 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
     var chained: usize = 0;
     var classic: usize = 0;
     var bounds: usize = 0;
+    var slots: std.ArrayList(BindSlot) = .empty;
+    defer slots.deinit(alloc);
     var roots: std.ArrayList(u64) = .empty;
     defer roots.deinit(alloc);
 
@@ -210,6 +217,7 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
                         // use faults loudly instead of reading a plausible garbage
                         // pointer. Counted, never hidden.
                         std.mem.writeInt(u64, mem[a..][0..8], 0, .little);
+                        slots.append(alloc, .{ .addr = @intCast(new_base + off_in_image), .ordinal = @intCast(raw & 0xFFFFFF) }) catch {};
                         bounds += 1;
                         if (next == 0) break;
                         off_in_image += next * 4;
@@ -264,6 +272,7 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
         .chained_fixups = chained,
         .classic_rebases = classic,
         .bounds_zeroed = bounds,
+        .bind_slots = slots.toOwnedSlice(alloc) catch &.{},
         .text_roots = roots.toOwnedSlice(alloc) catch &.{},
         .ptr_format = fmt,
         .addr_overflow = overflow,

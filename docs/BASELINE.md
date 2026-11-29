@@ -268,6 +268,53 @@ shared-memory mode would need real `memory.atomic.*`.
 85 more functions now *decode* — and every one of them lands on
 `needs_external`. Atomics are no longer the wall either; symbol resolution is.
 
+## Phase 3h — symbol resolution (2026-11-29)
+
+Two pieces: the imports table of `LC_DYLD_CHAINED_FIXUPS` (ordinal → name) and
+the `__TEXT,__stubs` trampolines (`adrp`/`ldr`/`br`), which point at a GOT slot
+that carries the import ordinal. A `bl` to a stub therefore has a name.
+
+```
+3g: symbols=3450 closures_ok=498                       needs_external=637 undecodable=2400
+3h: symbols=3450 closures_ok=994 runnable=709          needs_external=36  undecodable=2420
+```
+
+`runnable` = every external the closure needs is one of the identity shims.
+
+```
+top symbols:
+   138 closures  _swift_bridgeObjectRelease
+   108 closures  _swift_release
+    68 closures  _swift_bridgeObjectRetain
+    68 closures  _swift_getTypeByMangledNameInContext
+    52 closures  _swift_retain
+    48 closures  _$ss6HasherV5_seedABSi_tcfC
+```
+
+**The shims are an assumption, not a proof.** `swift_retain`, `swift_release`,
+`swift_bridgeObject*`, `swift_deallocObject` are emitted as empty bodies because
+this runtime never frees anything: the argument is already in `x0`, and dropping
+a reference cannot be observed. That holds for a single-threaded, never-freeing
+runtime; it would not hold with real ownership.
+
+Everything not in that list is emitted as a stub containing `unreachable`: the
+program translates, the dependency is named in `translate.json`, and calling it
+traps instead of returning a plausible zero.
+
+### Real code, executed
+
+```
+ip2pwa translate ISyWebKit.ipa --sym _...PageMetadataV10CodingKeys...rawJ0QzvgTW
+→ 2 functions, 87 instructions, 0 externals
+
+args=0,0,0     interp=28228240462342518   wasm=28228240462342518
+args=7,11,13   interp=28228240462342518   wasm=28228240462342518
+```
+
+A Swift witness from the shipping app runs identically in both engines. It is
+not a semantic proof — there is no native reference for an app symbol — but it
+is real multi-function code with no stubs in the path.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

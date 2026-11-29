@@ -609,6 +609,28 @@ pub const Func = struct {
 
 pub const AddrEntry = struct { addr: u64, idx: usize };
 
+pub const External = struct {
+    name: []const u8,
+    addr: u64,
+    calls: usize,
+
+    /// Symbols whose behaviour, under a runtime that never frees, is "do
+    /// nothing and leave x0 alone". Assumed, not proven.
+    pub fn isIdentityShader(self: External) bool {
+        const names = [_][]const u8{
+            "_swift_retain",         "_swift_release",
+            "_swift_bridgeObjectRetain", "_swift_bridgeObjectRelease",
+            "_swift_deallocObject",  "_objc_retain",
+            "_objc_release",         "_swift_tryPin",
+            "_swift_unknownObjectRetain", "_swift_unknownObjectRelease",
+        };
+        for (names) |n| {
+            if (std.mem.eql(u8, self.name, n)) return true;
+        }
+        return false;
+    }
+};
+
 /// A decoded program: one or more functions sharing one address space.
 /// Instructions from every function live in a single flat array; `table`
 /// maps guest address -> instruction index, so branches and calls resolve the
@@ -618,14 +640,32 @@ pub const Program = struct {
     insns: []Insn,
     funcs: []Func,
     table: []AddrEntry,
+    /// Imported symbols the closure calls. Indexed after the guest functions
+    /// by the wasm emitter, which gives each one a trap stub.
+    externals: []External,
 
     pub fn deinit(self: *Program) void {
         self.alloc.free(self.insns);
         self.alloc.free(self.funcs);
         self.alloc.free(self.table);
+        self.alloc.free(self.externals);
     }
 
-    pub fn finalize(alloc: std.mem.Allocator, insns: []Insn, funcs: []Func) !Program {
+    pub fn externalAt(self: *const Program, addr: u64) ?u32 {
+        for (self.externals, 0..) |e, i| {
+            if (e.addr == addr) return @intCast(i);
+        }
+        return null;
+    }
+
+    pub fn externalIndex(self: *const Program, name: []const u8) ?u32 {
+        for (self.externals, 0..) |e, i| {
+            if (std.mem.eql(u8, e.name, name)) return @intCast(i);
+        }
+        return null;
+    }
+
+    pub fn finalize(alloc: std.mem.Allocator, insns: []Insn, funcs: []Func, externals: []External) !Program {
         const t = try alloc.alloc(AddrEntry, insns.len);
         for (insns, 0..) |ins, i| t[i] = .{ .addr = ins.addr, .idx = i };
         std.mem.sort(AddrEntry, t, {}, struct {
@@ -633,7 +673,7 @@ pub const Program = struct {
                 return a.addr < b.addr;
             }
         }.lt);
-        return .{ .alloc = alloc, .insns = insns, .funcs = funcs, .table = t };
+        return .{ .alloc = alloc, .insns = insns, .funcs = funcs, .table = t, .externals = externals };
     }
 
     pub fn insnIndexAt(self: *const Program, addr: u64) ?usize {
@@ -708,6 +748,7 @@ pub const RunError = error{
     CallStackOverflow,
     StepLimit,
     Unsupported,
+    UnresolvedSymbol,
     NoReturn,
 };
 
@@ -1072,7 +1113,14 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 memWriteback(&m, insn);
             },
             .b => {
-                m.pc = (program.insnIndexAt(insn.target)) orelse return error.OutOfBounds;
+                if (program.insnIndexAt(insn.target)) |t| {
+                    m.pc = t;
+                } else if (program.externalAt(insn.target)) |ei| {
+                    if (!program.externals[ei].isIdentityShader()) return error.UnresolvedSymbol;
+                    if (depth == 0) return m;
+                    depth -= 1;
+                    m.pc = ret_stack[depth];
+                } else return error.OutOfBounds;
             },
             .br => {
                 const t = readReg(&m, insn.rn, 8);
@@ -1086,10 +1134,15 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 m.pc = program.insnIndexAt(t) orelse return error.OutOfBounds;
             },
             .bl => {
-                if (depth >= max_call_depth) return error.CallStackOverflow;
-                ret_stack[depth] = pc_next;
-                depth += 1;
-                m.pc = program.insnIndexAt(insn.target) orelse return error.OutOfBounds;
+                if (program.insnIndexAt(insn.target)) |t| {
+                    if (depth >= max_call_depth) return error.CallStackOverflow;
+                    ret_stack[depth] = pc_next;
+                    depth += 1;
+                    m.pc = t;
+                } else if (program.externalAt(insn.target)) |ei| {
+                    if (!program.externals[ei].isIdentityShader()) return error.UnresolvedSymbol;
+                    // identity shim: x0 already holds the argument
+                } else return error.OutOfBounds;
             },
             .bcond => {
                 if (m.flags.eval(insn.cond)) {

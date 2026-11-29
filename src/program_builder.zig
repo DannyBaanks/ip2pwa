@@ -15,6 +15,7 @@ const std = @import("std");
 const a64 = @import("a64.zig");
 const parser = @import("macho/parser.zig");
 const extract = @import("extract.zig");
+const binds_mod = @import("binds.zig");
 
 pub const Error = error{
     NoTextSection,
@@ -157,6 +158,7 @@ pub fn build(
     orig_base: u64,
     new_base: u64,
     extra_roots: []const u64,
+    binds: ?*const binds_mod.Binds,
 ) !a64.Program {
     // guest address -> address inside wasm linear memory
     const slid = struct {
@@ -213,6 +215,8 @@ pub fn build(
     var funcs: std.ArrayList(a64.Func) = .empty;
     errdefer funcs.deinit(alloc);
 
+    var externals: std.ArrayList(a64.External) = .empty;
+    errdefer externals.deinit(alloc);
     var done = std.AutoHashMap(u64, void).init(alloc);
     defer done.deinit();
     var queue: std.ArrayList(u64) = .empty;
@@ -278,14 +282,37 @@ pub fn build(
         );
 
         for (calls.items) |target| {
-            if (target < slid(text.addr, orig_base, new_base) or target >= slid(text_end, orig_base, new_base)) {
-                return Error.CallTargetOutsideImage;
+            const lo = slid(text.addr, orig_base, new_base);
+            const hi = slid(text_end, orig_base, new_base);
+            if (target >= lo and target < hi) {
+                try queue.append(alloc, target - new_base + orig_base);
+                continue;
             }
-            try queue.append(alloc, target - new_base + orig_base);
+            // Outside the image: either a named import (resolved through the
+            // stub/GOT chain) or a genuine dead end.
+            const name = if (binds) |b| b.lookup(target) else null;
+            if (name) |n| {
+                var found = false;
+                for (externals.items) |*e| {
+                    if (std.mem.eql(u8, e.name, n)) {
+                        e.calls += 1;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) try externals.append(alloc, .{ .name = n, .addr = target, .calls = 1 });
+                continue;
+            }
+            return Error.CallTargetOutsideImage;
         }
     }
 
-    return a64.Program.finalize(alloc, try insns.toOwnedSlice(alloc), try funcs.toOwnedSlice(alloc));
+    return a64.Program.finalize(
+        alloc,
+        try insns.toOwnedSlice(alloc),
+        try funcs.toOwnedSlice(alloc),
+        try externals.toOwnedSlice(alloc),
+    );
 }
 
 pub fn stats(program: *const a64.Program) Stats {

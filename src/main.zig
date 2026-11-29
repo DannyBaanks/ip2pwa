@@ -5,6 +5,7 @@ const wasm = @import("wasm.zig");
 const extract = @import("extract.zig");
 const image_mod = @import("image.zig");
 const program_builder = @import("program_builder.zig");
+const binds_mod = @import("binds.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -102,7 +103,9 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
     // root set is unbounded, and pulling it in silently is how a translation
     // turns into "half the binary" without anyone noticing.
     const roots: []const u64 = if (hasFlag(args, "--roots")) img.text_roots else &.{};
-    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots);
+    var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
+    defer bnd.deinit();
+    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd);
     return .{ .program = program, .loc = loc, .image = img };
 }
 
@@ -331,6 +334,9 @@ pub fn main(init: std.process.Init) !void {
         var parsed = try parser.parseInspect(ctx.alloc, thin);
         defer parsed.deinit();
         const img = try image_mod.load(ctx.alloc, &parsed, true);
+        var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
+        defer bnd.deinit();
+        var symcount = std.StringHashMap(usize).init(ctx.alloc);
         const st = parsed.symtab orelse {
             try ctx.stdout.writeStreamingAll(io, "no symbol table\n");
             return;
@@ -342,6 +348,7 @@ pub fn main(init: std.process.Init) !void {
         var nbest: usize = 0;
         var total: usize = 0;
         var ok: usize = 0;
+        var runnable: usize = 0;
         var failed_outside: usize = 0;
         var failed_decode: usize = 0;
 
@@ -359,7 +366,7 @@ pub fn main(init: std.process.Init) !void {
             const name = nz[0..e];
             total += 1;
 
-            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}) catch |err| {
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd) catch |err| {
                 switch (err) {
                     error.CallTargetOutsideImage, error.BranchOutsideFunction => failed_outside += 1,
                     else => failed_decode += 1,
@@ -368,6 +375,16 @@ pub fn main(init: std.process.Init) !void {
             };
             defer prog.deinit();
             ok += 1;
+            var all_shimmed = true;
+            for (prog.externals) |ext| {
+                if (!ext.isIdentityShader()) all_shimmed = false;
+            }
+            if (all_shimmed) runnable += 1;
+            for (prog.externals) |ext| {
+                const gop = symcount.getOrPut(ext.name) catch continue;
+                if (!gop.found_existing) gop.value_ptr.* = 0;
+                gop.value_ptr.* += 1;
+            }
             const s2 = program_builder.stats(&prog);
             var slot: usize = nbest;
             if (nbest < best.len) nbest += 1 else {
@@ -381,9 +398,24 @@ pub fn main(init: std.process.Init) !void {
         }
 
         var b: [512]u8 = undefined;
-        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} needs_external={d} undecodable={d}\n", .{
-            total, ok, failed_outside, failed_decode,
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} runnable={d} needs_external={d} undecodable={d}\n", .{
+            total, ok, runnable, failed_outside, failed_decode,
         }));
+        // top symbols by number of closures that need them
+        const Entry = struct { name: []const u8, n: usize };
+        var list = std.ArrayList(Entry).empty;
+        var it = symcount.iterator();
+        while (it.next()) |kv| try list.append(ctx.alloc, .{ .name = kv.key_ptr.*, .n = kv.value_ptr.* });
+        std.mem.sort(Entry, list.items, {}, struct {
+            fn lt(_: void, x: Entry, y: Entry) bool {
+                if (x.n != y.n) return x.n > y.n;
+                return std.mem.lessThan(u8, x.name, y.name);
+            }
+        }.lt);
+        try ctx.stdout.writeStreamingAll(io, "top symbols:\n");
+        for (list.items[0..@min(list.items.len, 12)]) |e| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  {d:>4} closures  {s}\n", .{ e.n, e.name }));
+        }
         try ctx.stdout.writeStreamingAll(io, "largest closures:\n");
         for (best[0..nbest]) |x| {
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  fns={d:>3} insns={d:>5}  {s}\n", .{ x.fns, x.insns, x.name }));
@@ -472,6 +504,14 @@ pub fn main(init: std.process.Init) !void {
         try o.kvInt("memory_pages", lp.image.pages());
         try o.raw(",\n");
         try o.kvInt("stack_top", lp.image.stack_top);
+        try o.raw(",\n");
+        try o.key("externals");
+        try o.raw("[");
+        for (lp.program.externals, 0..) |e, i| {
+            if (i != 0) try o.raw(", ");
+            try o.str(e.name);
+        }
+        try o.raw("]");
         try o.raw(",\n");
         try o.key("op_histogram");
         try o.raw("{");

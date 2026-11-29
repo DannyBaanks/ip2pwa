@@ -43,6 +43,7 @@ const op_else: u8 = 0x05;
 const op_end: u8 = 0x0B;
 const op_br: u8 = 0x0C;
 const op_return: u8 = 0x0F;
+const op_unreachable: u8 = 0x00;
 const op_call_indirect: u8 = 0x11;
 const op_call: u8 = 0x10;
 const op_drop: u8 = 0x1A;
@@ -917,7 +918,7 @@ const Emitter = struct {
                 try self.loadSlot(insn.rd);
                 try self.i64c(@bitCast(~(@as(u64, 0xFFFF) << shift)));
                 try self.byte(op_i64_and);
-                try self.i64c(@as(i64, @intCast((@as(u64, @intCast(insn.imm)) & 0xFFFF) << shift)));
+                try self.i64c(@bitCast((@as(u64, @intCast(insn.imm)) & 0xFFFF) << shift));
                 try self.byte(op_i64_or);
                 try self.setReg(insn.rd, insn.size);
             },
@@ -1141,6 +1142,13 @@ fn emitTerminator(
     switch (insn.op) {
         .ret => try e.brTo(e.exit_depth),
         .b => {
+            if (program.funcAt(insn.target) == null) {
+                const ei = program.externalAt(insn.target) orelse return error.Unsupported;
+                try e.byte(op_call);
+                try e.uleb(2 + @as(u32, @intCast(program.funcs.len)) + ei);
+                try e.brTo(e.exit_depth);
+                return;
+            }
             const tgt_fn = program.funcAt(insn.target) orelse return error.Unsupported;
             if (tgt_fn != fn_index) {
                 // tail call: call the callee and leave, so it returns to our caller
@@ -1181,6 +1189,16 @@ fn emitTerminator(
             try e.brTo(e.exit_depth);
         },
         .bl => {
+            if (program.funcAt(insn.target) == null) {
+                const ei = program.externalAt(insn.target) orelse return error.Unsupported;
+                try e.byte(op_call);
+                try e.uleb(2 + @as(u32, @intCast(program.funcs.len)) + ei);
+                const ft2 = try blockOrdinal(blocks, next_insn);
+                try e.i32c(@intCast(ft2));
+                try e.set(L_PC);
+                try e.brTo(e.loop_depth);
+                return;
+            }
             const callee = program.funcAt(insn.target) orelse return error.Unsupported;
             // x30 = return address, faithful to the architecture
             try e.i64c(@bitCast(insn.addr + 4));
@@ -1337,11 +1355,13 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, @intCast(program.funcs.len + 2));
+        try ulebList(&sec, alloc, @intCast(program.funcs.len + 2 + program.externals.len));
         try ulebList(&sec, alloc, 0); // trampoline
         try ulebList(&sec, alloc, 2); // resolve
         var i: usize = 0;
         while (i < program.funcs.len) : (i += 1) try ulebList(&sec, alloc, 1);
+        i = 0;
+        while (i < program.externals.len) : (i += 1) try ulebList(&sec, alloc, 1);
         try appendSection(&module, alloc, 3, sec.items);
     }
 
@@ -1401,7 +1421,7 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, @intCast(bodies.items.len + 2));
+        try ulebList(&sec, alloc, @intCast(bodies.items.len + 2 + program.externals.len));
 
         // trampoline
         {
@@ -1461,6 +1481,16 @@ pub fn emitModule(
             }
             try b.append(alloc, op_i32_const);
             try slebList(&b, alloc, -1);
+            try b.append(alloc, op_end);
+            try ulebList(&sec, alloc, @intCast(b.items.len));
+            try sec.appendSlice(alloc, b.items);
+        }
+
+        for (program.externals) |ext| {
+            var b: std.ArrayList(u8) = .empty;
+            defer b.deinit(alloc);
+            try ulebList(&b, alloc, 0); // no locals
+            if (!ext.isIdentityShader()) try b.append(alloc, op_unreachable);
             try b.append(alloc, op_end);
             try ulebList(&sec, alloc, @intCast(b.items.len));
             try sec.appendSlice(alloc, b.items);

@@ -60,10 +60,17 @@ Atomics are done too (LL/SC, `ldar`/`stlr`, single-threaded semantics):
 `undecodable` fell 2400 → 2315 and `needs_external` rose 552 → 637. Another 85
 functions decode and immediately ask for a symbol.
 
-**The wall is now unambiguously symbol resolution.** Every instruction we add
-converts an "undecodable" into a "needs_external". That is the next milestone:
-a symbol→shim table, `bind` fixups resolved to import indices, and
-`CallTargetOutsideImage` turned into a call to a stub instead of an abort.
+Symbol resolution is in: 498 → 994 closures, 709 of them needing only the
+retain/release identity shims.
+
+**The wall moved again, and it is now the Swift runtime itself.** The top symbols
+are `swift_getTypeByMangledNameInContext`, `Hasher`, `swift_getSingletonMetadata`,
+`swift_initStaticObject`. Those are not no-ops: they implement type metadata,
+hashing and lazy initialisation. Making them work means implementing a slice of
+libswiftCore against the relocated image — not another instruction.
+
+Next, in order: (1) `swift_getTypeByMangledNameInContext` + metadata records,
+(2) `Hasher`, (3) static initialisers (`__mod_init_func`).
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

@@ -51,6 +51,8 @@ pub const Op = enum {
     str,
     ldp,
     stp,
+    ldxr,
+    stxr,
     b,
     bl,
     br,
@@ -83,6 +85,7 @@ pub const Insn = struct {
     target: u64 = 0,
     reg_off: bool = false,
     opt: u8 = 3,
+    ldopc: u2 = 0, // 0 store, 1 zero-extend load, 2 sign->64, 3 sign->32
 
     pub fn isTerminator(self: Insn) bool {
         return switch (self.op) {
@@ -325,6 +328,49 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         return i;
     }
 
+    // ---- CLREX (no-op single-threaded)
+    if (w == 0xD5033F5F) {
+        i.op = .nop;
+        return i;
+    }
+
+    // ---- LDAR / STLR (acquire load / release store): plain access here
+    if ((w & 0x3FFFFC00) == 0x08DFFC00) {
+        i.op = .ldr;
+        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        i.imm = 0;
+        return i;
+    }
+    if ((w & 0x3FFFFC00) == 0x089FFC00) {
+        i.op = .str;
+        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        i.imm = 0;
+        return i;
+    }
+
+    // ---- LDXR / LDAXR (load exclusive, acquire variants share semantics here)
+    if ((w & 0x3FDF7C00) == 0x085F7C00) {
+        i.op = .ldxr;
+        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        return i;
+    }
+
+    // ---- STXR / STLXR (store exclusive; reports success because one thread)
+    if ((w & 0x3FC07C00) == 0x08007C00) {
+        i.op = .stxr;
+        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.ra = @intCast((w >> 16) & 0x1F); // status output
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F); // value
+        return i;
+    }
+
     // ---- LDP/STP (integer pairs: prologue/epilogue)
     if ((w & 0x3E000000) == 0x28000000) {
         const opc: u2 = @intCast((w >> 30) & 3);
@@ -358,7 +404,8 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.opt = @intCast(opt);
         i.reg_off = true;
         i.imm = if (s_bit == 1) @intCast(size_bits) else 0;
-        if (opc == 0) i.op = .str else if (opc == 1) i.op = .ldr else return error.Unsupported;
+        i.ldopc = opc;
+        if (opc == 0) i.op = .str else i.op = .ldr;
         return i;
     }
 
@@ -520,7 +567,8 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.rn = @intCast((w >> 5) & 0x1F);
         i.imm = signExtend((w >> 12) & 0x1FF, 9);
         i.cond = mode; // 0 unscaled, 1 post, 3 pre
-        if (opc == 0) i.op = .str else if (opc == 1) i.op = .ldr else return error.Unsupported;
+        i.ldopc = opc;
+        if (opc == 0) i.op = .str else i.op = .ldr;
         return i;
     }
 
@@ -534,7 +582,8 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.size = @as(u8, 1) << size_bits;
         i.rd = @intCast(w & 0x1F);
         i.rn = @intCast((w >> 5) & 0x1F);
-        if (opc == 0) i.op = .str else if (opc == 1) i.op = .ldr else return error.Unsupported;
+        i.ldopc = opc;
+        if (opc == 0) i.op = .str else i.op = .ldr;
         if (scaled == 1) {
             i.imm = @intCast(((w >> 10) & 0xFFF) << size_bits);
         } else {
@@ -923,6 +972,26 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 };
                 writeReg(&m, rd, if (taken) a else alt, insn.size);
             },
+            .ldxr => {
+                const addr = readRegSp(&m, rn, 8);
+                var v: u64 = 0;
+                if (insn.size == 8) {
+                    const raw = try loadN(&m, addr, 8);
+                    v = std.mem.readInt(u64, &raw, .little);
+                } else {
+                    const raw = try loadN(&m, addr, 4);
+                    v = std.mem.readInt(u32, &raw, .little);
+                }
+                writeReg(&m, rd, v, 8);
+            },
+            .stxr => {
+                const addr = readRegSp(&m, rn, 8);
+                const v = readReg(&m, insn.rd, insn.size);
+                var buf: [8]u8 = undefined;
+                std.mem.writeInt(u64, &buf, v, .little);
+                try storeN(&m, addr, buf[0..insn.size]);
+                writeReg(&m, insn.ra, 0, 4); // success
+            },
             .ldp, .stp => {
                 const base = readRegSp(&m, rn, 8);
                 var addr: u64 = undefined;
@@ -980,7 +1049,18 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                         break :blk raw[0];
                     }
                 };
-                writeReg(&m, rd, v, 8); // zero-extended into the 64-bit register
+                var out = v;
+                if (insn.ldopc == 2) {
+                    const bits: u32 = insn.size * 8;
+                    const shift: u6 = @intCast(64 - bits);
+                    out = @bitCast((@as(i64, @bitCast(v << shift)) >> shift));
+                } else if (insn.ldopc == 3) {
+                    const bits: u32 = insn.size * 8;
+                    const shift: u6 = @intCast(64 - bits);
+                    const se: i64 = @as(i64, @bitCast(v << shift)) >> shift;
+                    out = @as(u64, @bitCast(se)) & 0xFFFFFFFF;
+                }
+                writeReg(&m, rd, out, 8);
                 memWriteback(&m, insn);
             },
             .str => {

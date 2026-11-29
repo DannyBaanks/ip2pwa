@@ -83,6 +83,8 @@ const op_i64_shr_s: u8 = 0x87;
 const op_i64_shr_u: u8 = 0x88;
 const op_i64_rotr: u8 = 0x8A;
 const op_i32_load: u8 = 0x28;
+const op_i32_load8_s: u8 = 0x2C;
+const op_i32_load16_s: u8 = 0x2E;
 const op_i64_load: u8 = 0x29;
 const op_i32_load8_u: u8 = 0x2D;
 const op_i32_load16_u: u8 = 0x2F;
@@ -526,6 +528,28 @@ const Emitter = struct {
 
     fn emitLoad(self: *Emitter, insn: a64.Insn) !void {
         try self.emitAddrWB(insn);
+        if (insn.ldopc == 2 or insn.ldopc == 3) {
+            switch (insn.size) {
+                4 => {
+                    try self.byte(op_i32_load);
+                    try self.uleb(2);
+                    try self.uleb(0);
+                },
+                2 => {
+                    try self.byte(op_i32_load16_s);
+                    try self.uleb(1);
+                    try self.uleb(0);
+                },
+                else => {
+                    try self.byte(op_i32_load8_s);
+                    try self.uleb(0);
+                    try self.uleb(0);
+                },
+            }
+            try self.byte(if (insn.ldopc == 2) op_i64_extend_i32_s else op_i64_extend_i32_u);
+            try self.finish(insn.rd);
+            return;
+        }
         switch (insn.size) {
             8 => {
                 try self.byte(op_i64_load);
@@ -591,6 +615,47 @@ const Emitter = struct {
                 try self.uleb(0);
             },
         }
+    }
+
+    /// Exclusive load/store. Single-threaded: the reservation is implicit and
+    /// the store always reports success, which is exactly what the guest's
+    /// retry loop expects on its first pass.
+    fn emitExclusive(self: *Emitter, insn: a64.Insn) !void {
+        const addr_ok = blk: {
+            try self.getRegSp(insn.rn);
+            try self.byte(op_i32_wrap_i64);
+            break :blk true;
+        };
+        _ = addr_ok;
+        if (insn.op == .ldxr) {
+            if (insn.size == 8) {
+                try self.byte(op_i64_load);
+                try self.uleb(3);
+                try self.uleb(0);
+            } else {
+                try self.byte(op_i32_load);
+                try self.uleb(2);
+                try self.uleb(0);
+                try self.byte(op_i64_extend_i32_u);
+            }
+            try self.finish(insn.rd);
+            return;
+        }
+        // store exclusive: address is already on the stack, value next
+        try self.getReg(insn.rd);
+        if (insn.size == 8) {
+            try self.byte(op_i64_store);
+            try self.uleb(3);
+            try self.uleb(0);
+        } else {
+            try self.byte(op_i32_wrap_i64);
+            try self.byte(op_i32_store);
+            try self.uleb(2);
+            try self.uleb(0);
+        }
+        // status = 0 (success)
+        try self.i64c(0);
+        if (insn.ra == 31) try self.byte(op_drop) else try self.storeSlot(insn.ra);
     }
 
     fn emitPair(self: *Emitter, insn: a64.Insn) !void {
@@ -1017,6 +1082,7 @@ const Emitter = struct {
                 try self.setReg(insn.rd, insn.size);
             },
             .ldp, .stp => try self.emitPair(insn),
+            .ldxr, .stxr => try self.emitExclusive(insn),
             .ldr => try self.emitLoad(insn),
             .str => try self.emitStore(insn),
             .b, .bl, .br, .blr, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => return error.Unsupported,
@@ -1203,7 +1269,13 @@ fn emitGuest(alloc: std.mem.Allocator, program: *const a64.Program, f: a64.Func,
             }
             try e.emitInsn(insn);
         }
-        if (!terminated) return error.Unsupported;
+        if (!terminated) {
+            // Block ends because the next block starts here: plain fallthrough.
+            const ft = try blockOrdinal(blocks, block_end);
+            try e.i32c(@intCast(ft));
+            try e.set(L_PC);
+            try e.brTo(e.loop_depth);
+        }
         try e.byte(op_end);
         e.depth -= 1;
     }

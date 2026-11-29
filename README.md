@@ -21,6 +21,7 @@ it is not evidence.
 | 3d — inspector in the browser | `DEMONSTRATED`: the same Zig inspector, compiled to wasm32, opens any `.ipa` inside ISyMusic and its verdict matches the CLI |
 | 3e — multi-function | `DEMONSTRATED`: call closure over `bl`, recursion, tail calls and `stp`/`ldp` prologues; on ISyWebKit 345 leaves become 484 translatable closures |
 | 3f — indirect calls | `DEMONSTRATED`: `blr`/`br` via `call_indirect` with an address→table resolver; function pointers taken from relocated data with `--roots` |
+| 3g — atomics | `DEMONSTRATED` (single-threaded): `ldxr/stxr` (store always reports success), `ldar/stlr`, `clrex`, sign-extending loads |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,

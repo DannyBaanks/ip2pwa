@@ -103,6 +103,13 @@ run_corpus "IP2PWA-005 indirect calls" "$ROOT/corpus/005_indirect_call" ip2pwa_i
   "-4 5 0" \
   "123456789 7 0"
 
+run_corpus "IP2PWA-006 atomics" "$ROOT/corpus/006_atomics" ip2pwa_atomic "" \
+  "5 0 0" \
+  "0 0 0" \
+  "1 0 0" \
+  "-7 0 0" \
+  "1000003 0 0"
+
 # ---- negative control: relocation must matter --------------------------------
 echo
 echo "== negative control: IP2PWA-002 without image relocation =="

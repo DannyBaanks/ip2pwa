@@ -237,6 +237,37 @@ numbers: `needs_external` grew from 473 to 552 — once `blr` decodes, those
 functions are no longer "undecodable", they are functions whose indirect targets
 live in the Swift runtime. **Indirect dispatch is not the wall; symbols are.**
 
+## Phase 3g — atomics (2026-11-29)
+
+`IP2PWA-006` lowers `__atomic_fetch_add` / `exchange` / `compare_exchange` /
+acquire load. Clang emits LL/SC loops (`ldaxr`/`stlxr` + `cbnz` retry), which is
+what most real code uses.
+
+| Artifact | Instructions | Blocks | wasm |
+|---|---|---|---|
+| `006` `-O2` | 27 | 6 | 33 944 B |
+| `006` `-O0` | 91 | 16 | 35 918 B |
+
+Gate: 5 vectors × 5 paths, all equal (`5 → 11`, `0 → 1`, `1 → 3`, `-7 → -13`,
+`1000003 → 2000007`), both optimisation levels. Whole gate (001/002/004/005/006
++ negative control) green.
+
+**Semantics chosen:** single-threaded. The reservation is implicit and `stxr`
+always reports success, which is exactly what the guest's retry loop expects on
+its first pass. `ldar`/`stlr` are plain accesses; `dmb`/`dsb`/`isb`/`clrex` are
+no-ops. This is stated as a limitation, not hidden: a future multi-instance or
+shared-memory mode would need real `memory.atomic.*`.
+
+### Effect, measured
+
+```
+3f: closures_ok=498 needs_external=552 undecodable=2400
+3g: closures_ok=498 needs_external=637 undecodable=2315
+```
+
+85 more functions now *decode* — and every one of them lands on
+`needs_external`. Atomics are no longer the wall either; symbol resolution is.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

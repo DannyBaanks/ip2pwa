@@ -54,9 +54,16 @@ Indirect calls (`blr`/`br`) are done too: `call_indirect` against a resolver,
 with function pointers sourced from relocation data behind `--roots`.
 
 Measured effect: 484 → 498 closures. Small on purpose — the new failures are
-`needs_external`, not decoding. **The next real wall is symbol resolution**
-(binds), not more instructions. Atomics (`casp`, `ldaxr/stlxr`) remain
-unsupported and will block anything with shared state.
+`needs_external`, not decoding.
+
+Atomics are done too (LL/SC, `ldar`/`stlr`, single-threaded semantics):
+`undecodable` fell 2400 → 2315 and `needs_external` rose 552 → 637. Another 85
+functions decode and immediately ask for a symbol.
+
+**The wall is now unambiguously symbol resolution.** Every instruction we add
+converts an "undecodable" into a "needs_external". That is the next milestone:
+a symbol→shim table, `bind` fixups resolved to import indices, and
+`CallTargetOutsideImage` turned into a call to a stub instead of an abort.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

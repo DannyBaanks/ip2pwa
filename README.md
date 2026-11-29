@@ -25,6 +25,7 @@ it is not evidence.
 | 3h — symbol resolution | `DEMONSTRATED`: imports table + `__stubs` → names; unshimmed symbols become explicit trap stubs instead of an abort |
 | 3i — type registry | `DEMONSTRATED` as data: 50 Swift types with names, kinds and metadata accessor addresses extracted from `__swift5_types` |
 | 3j — runtime type resolver | `NOT_DEMONSTRATED`: the stub and the interpreter dispatch are built, but the image stores **no** plain mangled literals to match (0 sites) |
+| 3k — mangled-name decoding | `NOT_DEMONSTRATED`: three keying rules tried against `__swift5_typeref`/`__const`/`__cstring`, all zero; the blocker is foreign type accessors, not the name format |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -171,9 +172,25 @@ strings in `__cstring`; Swift passes a pointer that the in-image helper
 dereferences (`ldr x0, [x0]`) — a relative reference into `__swift5_typeref`,
 sometimes compressed (`\x9e\x81\x01` before the name).
 
-So 76 closures need a type lookup and **none are servable yet**. Decoding that
-reference format is the next step, and it is the honest blocker rather than a
-missing branch.
+So 76 closures need a type lookup and **none are servable yet**.
+
+### The decoding attempts, and what they ruled out
+
+Three keying rules, all measured, all zero on this image:
+
+| rule | what it keys on | result |
+|---|---|---|
+| `$s…` literals | plain mangled strings in `__cstring`/`__const` | 0 (only 7 `$s` strings exist, all symbol names with suffixes) |
+| packed-name walker | `<len><ident>` chains in `__swift5_typeref` | 0 |
+| raw identifiers | `<name><kind-letter>` anywhere in those sections | 0 |
+
+The only `TrackMetadataV` in the file lives in the **`__LINKEDIT` symbol string
+table**, which is not what the runtime reads.
+
+And the runtime trace on a real closure settles it: the first unresolved symbol
+is `_$s10Foundation3URLVMa` — a *foreign* type's metadata accessor. The type
+lookup is never even reached. **The blocker is not the name format; it is that
+the registry only knows the 50 types declared in this image.**
 
 ## Layout
 

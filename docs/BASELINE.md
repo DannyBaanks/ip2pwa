@@ -374,6 +374,45 @@ zero times for a structural reason — not because the dispatch is wrong.
 Next: decode the `__swift5_typeref` relative/compressed name format, then the
 same table can be keyed by *resolved* names.
 
+## Phase 3k — decoding mangled names (2026-11-29)
+
+Goal: find what `swift_getTypeByMangledNameInContext` actually receives, so the
+resolver table can be keyed on it.
+
+Three rules tried, each implemented and measured:
+
+| rule | keys on | sites found |
+|---|---|---|
+| `$s…` literal scan | plain mangled strings in `__cstring`/`__const` | **0** |
+| packed-name walker | `<len><ident>` chains with substitutions, in `__swift5_typeref` | **0** |
+| raw identifier scan | `<name><kind-letter>` without length prefix | **0** |
+
+Facts behind the zeros:
+
+- `__cstring` has only 7 strings starting with `$s`, and they are symbol names
+  with suffixes (`$s13ISyWebKitCore12PageMetadataV7videoIDSSSgvM.resume.0`).
+- `TrackMetadata` appears in `__TEXT,__const` as the descriptor's simple name
+  followed by NUL (0x40b6c) — not as `<len>TrackMetadata`.
+- The only `TrackMetadataV` occurrence (0x5df5c) is inside `__LINKEDIT`, the
+  symbol string table, which the runtime does not read.
+
+### The decisive measurement
+
+A trace mode (`--lenient`, debug only) lets execution continue past unresolved
+symbols so the type path can be reached:
+
+```
+ip2pwa: [lenient] unresolved _$s10Foundation3URLVMa
+```
+
+That is a **foreign** type's metadata accessor, and it stops the closure before
+any type lookup. So the blocker is not the mangled-name format at all: the
+registry only knows the 50 types declared in this image, and real Swift code
+asks for `Foundation.URL` and `SwiftUI` types first.
+
+**Next step is a foreign-module strategy** (ship metadata for the modules a
+closure names, or fail with the exact list), not more demangling.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

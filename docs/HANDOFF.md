@@ -81,9 +81,15 @@ key on: `mangled_sites=0`. The name argument is dereferenced by an in-image
 helper and lives in `__swift5_typeref` as a relative (sometimes compressed)
 reference — `\x9e\x81\x01` then the name.
 
-So the next unit of work is a **`__swift5_typeref` name decoder**, not more
-dispatch: read the relative reference, expand substitutions, and only then can
-the resolver key on something real. 76 closures are waiting on it.
+The `__swift5_typeref` decoding was attempted (three keying rules, all measured
+at zero sites). The decisive trace shows why: the first unresolved symbol in a
+real closure is `_$s10Foundation3URLVMa`, a **foreign** type accessor, so the
+lookup never runs.
+
+**Do not spend more time on the mangled-name format.** The next unit of work is
+a foreign-module metadata strategy: for each closure, emit the exact list of
+foreign types it needs (`translate.json` already lists the symbols), and decide
+per module whether to ship its metadata or refuse with that list.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

@@ -107,7 +107,7 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
     var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
     defer bnd.deinit();
     const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
-    const sites = try swiftmeta.mangledSites(ctx.alloc, &parsed, &img, meta);
+    const sites = try swiftmeta.relativeNameSites(ctx.alloc, &parsed, &img, meta);
     const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd, meta, sites, img.mem);
     return .{ .program = program, .loc = loc, .image = img };
 }
@@ -186,6 +186,7 @@ pub fn main(init: std.process.Init) !void {
         const pair = try requirePathAndSym(ctx, args);
         const args_raw = flagValue(args, "--args") orelse "0,0,0";
         const vals = try parseArgs(args_raw, arena);
+        a64.lenient = hasFlag(args, "--lenient");
         var lp = try loadProgram(ctx, pair.path, pair.sym, args);
         defer lp.program.deinit();
         const m = try a64.run(&lp.program, lp.image.mem, vals, lp.image.stack_top, 10_000_000);
@@ -339,13 +340,13 @@ pub fn main(init: std.process.Init) !void {
         defer parsed.deinit();
         const img = try image_mod.load(ctx.alloc, &parsed, true);
         const list = try swiftmeta.types(ctx.alloc, &parsed, &img);
-        const sites = try swiftmeta.mangledSites(ctx.alloc, &parsed, &img, list);
+        const sites = try swiftmeta.relativeNameSites(ctx.alloc, &parsed, &img, list);
         var b: [512]u8 = undefined;
         try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "swift_types={d} mangled_sites={d}\n", .{ list.len, sites.len }));
         for (sites[0..@min(sites.len, 6)]) |st| {
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  site @0x{x} -> accessor 0x{x}  {s}\n", .{ st.str_addr, st.accessor, st.name }));
         }
-        for (list[0..@min(list.len, 25)]) |t| {
+        for (list[0..@min(list.len, 60)]) |t| {
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  kind={d} @0x{x}  {s}\n", .{ t.kind, t.desc_addr, t.name }));
         }
         return;

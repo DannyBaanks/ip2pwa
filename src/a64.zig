@@ -768,6 +768,9 @@ pub const RunError = error{
 
 pub const default_sp: u64 = 64 * 1024;
 pub const max_call_depth: usize = 256;
+/// Debug only: treat unresolved symbols as no-ops so a trace can reach the
+/// part of the function we are studying. Never enabled by default.
+pub var lenient: bool = false;
 
 pub fn isTypeLookupName(name: []const u8) bool {
     return std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContext") or
@@ -1164,12 +1167,24 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                     if (ext.isIdentityShader()) {
                         // x0 already holds the argument
                     } else if (isTypeLookupName(ext.name)) {
-                        const accessor = program.typeAccessorFor(m.x[0]) orelse return error.UnresolvedSymbol;
+                        const accessor = program.typeAccessorFor(m.x[0]) orelse {
+                            const a: usize = @intCast(m.x[0]);
+                            if (a < m.mem.len) {
+                                const rest = m.mem[a..];
+                                const z = std.mem.indexOfScalar(u8, rest, 0) orelse rest.len;
+                                std.debug.print("ip2pwa: unresolved type name @0x{x}: \"{s}\"\n", .{ m.x[0], rest[0..@min(z, 80)] });
+                            } else {
+                                std.debug.print("ip2pwa: unresolved type pointer 0x{x} (out of memory)\n", .{m.x[0]});
+                            }
+                            return error.UnresolvedSymbol;
+                        };
                         const t = program.insnIndexAt(accessor) orelse return error.OutOfBounds;
                         if (depth >= max_call_depth) return error.CallStackOverflow;
                         ret_stack[depth] = pc_next;
                         depth += 1;
                         m.pc = t;
+                    } else if (lenient) {
+                        std.debug.print("ip2pwa: [lenient] unresolved {s}\n", .{ext.name});
                     } else return error.UnresolvedSymbol;
                 } else return error.OutOfBounds;
             },

@@ -96,6 +96,121 @@ pub fn mangledSites(
     return out.toOwnedSlice(alloc);
 }
 
+fn kindMatches(kind: u8, letter: u8) bool {
+    return switch (kind) {
+        16 => letter == 'C', // class
+        17 => letter == 'V', // struct
+        18 => letter == 'O', // enum
+        else => letter == 'V' or letter == 'C' or letter == 'O',
+    };
+}
+
+/// Walk a (possibly partial) mangled name starting at `off`, collecting
+/// identifiers of the form `<len><text>`. Returns the end offset and, if some
+/// identifier names a type we know, that entry.
+const Walk = struct { end: usize, match: ?usize };
+
+fn walkMangled(bytes: []const u8, off: usize, entries: []const Entry) ?Walk {
+    var p = off;
+    if (p + 2 <= bytes.len and bytes[p] == '$' and (bytes[p + 1] == 's' or bytes[p + 1] == 'S')) {
+        p += 2;
+    } else if (p + 2 <= bytes.len and bytes[p] == '_' and bytes[p + 1] == 'T') {
+        p += 2;
+    } else if (p < bytes.len and bytes[p] == '$') {
+        p += 1;
+    }
+
+    var matched: ?usize = null;
+    var seen_id = false;
+    var iter: usize = 0;
+    while (p < bytes.len and iter < 64) : (iter += 1) {
+        const c = bytes[p];
+        if (c == 0) break;
+        if (c >= '0' and c <= '9') {
+            var n: usize = 0;
+            var digits: usize = 0;
+            while (p < bytes.len and bytes[p] >= '0' and bytes[p] <= '9' and digits < 3) {
+                n = n * 10 + (bytes[p] - '0');
+                p += 1;
+                digits += 1;
+            }
+            if (n == 0 or p + n > bytes.len) return null;
+            const id = bytes[p .. p + n];
+            if (p + n < bytes.len) {
+                const kc = bytes[p + n];
+                for (entries, 0..) |e, i| {
+                    if (e.accessor != 0 and kindMatches(e.kind, kc) and std.mem.eql(u8, id, e.name)) matched = i;
+                }
+            }
+            p += n;
+            seen_id = true;
+        } else if ((c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z')) {
+            p += 1;
+        } else break;
+    }
+    if (!seen_id) return null;
+    // Names are packed in __swift5_typeref without NUL terminators, so the walk
+    // ends where it can no longer consume; the identifier match is the filter.
+    return .{ .end = p, .match = matched };
+}
+
+/// Sites keyed by the address the runtime actually passes: the start of the
+/// name, not the address of the type substring.
+pub fn relativeNameSites(
+    alloc: std.mem.Allocator,
+    parsed: *const parser.ParsedMachO,
+    img: *const image_mod.Layout,
+    entries: []const Entry,
+) ![]Site {
+    var out: std.ArrayList(Site) = .empty;
+    errdefer out.deinit(alloc);
+
+    for (parsed.segments) |seg| {
+        for (seg.sections) |sec| {
+            const nm = zstr(&sec.sectname);
+            const interesting = std.mem.eql(u8, nm, "__swift5_typeref") or
+                std.mem.eql(u8, nm, "__const") or
+                std.mem.eql(u8, nm, "__cstring");
+            if (!interesting) continue;
+            const base_new = image_mod.new_base + (sec.addr - img.orig_base);
+            const bytes = parsed.raw[sec.offset..][0..@intCast(sec.size)];
+
+            // (a) packed mangled names, walked
+            var o: usize = 0;
+            while (o < bytes.len) : (o += 1) {
+                const c = bytes[o];
+                if (c != '$' and c != '_' and !(c >= '0' and c <= '9')) continue;
+                const w = walkMangled(bytes, o, entries) orelse continue;
+                const idx = w.match orelse continue;
+                try out.append(alloc, .{
+                    .str_addr = base_new + o,
+                    .accessor = entries[idx].accessor,
+                    .name = entries[idx].name,
+                });
+            }
+
+            // (b) raw identifiers: the relative-name form stores
+            // `<name><kind-letter>` with no length prefix.
+            for (entries) |e| {
+                if (e.accessor == 0) continue;
+                var from: usize = 0;
+                while (std.mem.indexOfPos(u8, bytes, from, e.name)) |k| {
+                    from = k + 1;
+                    const end = k + e.name.len;
+                    if (end >= bytes.len) break;
+                    if (!kindMatches(e.kind, bytes[end])) continue;
+                    try out.append(alloc, .{
+                        .str_addr = base_new + k,
+                        .accessor = e.accessor,
+                        .name = e.name,
+                    });
+                }
+            }
+        }
+    }
+    return out.toOwnedSlice(alloc);
+}
+
 pub fn types(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, img: *const image_mod.Layout) ![]Entry {
     const sec = findSection(parsed, "__swift5_types") orelse return &.{};
     const base_new = image_mod.new_base + (sec.addr - img.orig_base);

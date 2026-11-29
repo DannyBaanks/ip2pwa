@@ -28,6 +28,12 @@ copied from WINS history as a claim about ip2pwa.
 | `IysCodeMovil.ipa` | IOS | 2298 | — | `MISSING_DEPENDENCIES` |
 | `Ip2pwaCorpus.app` | IOS 17.0 | **0** | 0 | **`CANDIDATE`** |
 
+These IPAs live in `.build/` directories of other repositories and get rebuilt
+by whoever runs those builds, so the counts are dated snapshots. Measured again
+on 2026-11-29 02:11 CST, `ISyWebKit-unsigned.ipa` already had a different
+executable sha256 and 638 imports instead of 621. The stable identity of a row
+is the artifact's sha256 in `artifact.json`, never the row.
+
 `MISSING_DEPENDENCIES` is the honest verdict: analysis succeeded, but the binary
 imports symbols no shim implements yet. `CANDIDATE` means "zero undefined
 symbols", nothing more.

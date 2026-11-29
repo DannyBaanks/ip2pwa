@@ -1,0 +1,45 @@
+{
+  "schema": "ip2pwa.agent-manifest.v0",
+  "artifact": {
+    "kind": "macho",
+    "name": "IP2PWA-001 pure arithmetic",
+    "arch": "arm64",
+    "platform": "IOS",
+    "minos": "17.0",
+    "sha256": "fde1705a45b1d3c4e0eacbacef022efd456853b29e9a1b91e2222c6489cdd966",
+    "symbol": "_ip2pwa_calc"
+  },
+  "runtime": {
+    "engine": "wasm32 (WebAssembly MVP)",
+    "entry": "run(a:i64,b:i64,c:i64)->i64",
+    "translation": "aot-arm64-to-wasm-block-dispatch",
+    "shims": []
+  },
+  "translated_modules": [
+    {
+      "module": "program.wasm",
+      "sha256": "132935f47a45728e3bc2e1080957e976c8532f417808d62e05409622bacb62e2"
+    }
+  ],
+  "capabilities_implemented": [
+    "integer arithmetic (64/32-bit, wrapping)",
+    "NZCV flags, conditional select/negate",
+    "branches (b, b.cond, cbz/cbnz, tbz/tbnz)",
+    "stack load/store (8/4-bit widths)",
+    "unsigned multiply high (umulh)",
+    "division with ARM divide-by-zero semantics"
+  ],
+  "limitations": [
+    "no Objective-C dispatch",
+    "no Foundation/UIKit",
+    "no Metal/CoreGraphics",
+    "single function per module",
+    "no heap, no dynamic linking"
+  ],
+  "evidence": {
+    "gate": "tools/gate.sh",
+    "classification": "DEMONSTRATED",
+    "note": "native == interpreter == wasm on 8 vectors, O0 and O2 artifacts"
+  },
+  "authority": "none: this manifest describes the build, it does not grant permissions"
+}

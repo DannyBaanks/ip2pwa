@@ -1,0 +1,823 @@
+//! ARM64 (AArch64) minimal front end: decoder, IR, program model and a
+//! reference interpreter.
+//!
+//! Scope is deliberately the union of instructions that the IP2PWA corpus
+//! actually executes. Anything else returns `error.Unsupported` — it is never
+//! silently turned into a NOP and never given a fabricated result.
+const std = @import("std");
+
+pub const DecodeError = error{ Unsupported, Unaligned };
+
+pub const Op = enum {
+    add_imm,
+    adds_imm,
+    sub_imm,
+    subs_imm,
+    add_reg, // shifted register
+    adds_reg,
+    sub_reg,
+    subs_reg,
+    and_reg,
+    orr_reg,
+    eor_reg,
+    ands_reg,
+    lsl_imm,
+    lsr_imm,
+    asr_imm,
+    ror_imm,
+    movz,
+    movn,
+    movk,
+    sxtw,
+    uxtw,
+    mul,
+    madd,
+    udiv,
+    sdiv,
+    msub,
+    umulh,
+    csel,
+    csinc,
+    csinv,
+    csneg,
+    ldr,
+    str,
+    b,
+    bcond,
+    cbz,
+    cbnz,
+    tbz,
+    tbnz,
+    ret,
+    nop,
+
+    pub fn mnemonic(self: Op) []const u8 {
+        return @tagName(self);
+    }
+};
+
+pub const Insn = struct {
+    addr: u64,
+    raw: u32,
+    op: Op,
+    rd: u8 = 31,
+    rn: u8 = 31,
+    rm: u8 = 31,
+    ra: u8 = 31,
+    imm: i64 = 0,
+    shift: u8 = 0, // 0 lsl, 1 lsr, 2 asr, 3 ror  (or bit index for tbz)
+    cond: u8 = 0,
+    size: u8 = 8,
+    target: u64 = 0,
+
+    pub fn isTerminator(self: Insn) bool {
+        return switch (self.op) {
+            .b, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => true,
+            else => false,
+        };
+    }
+
+    pub fn isConditional(self: Insn) bool {
+        return switch (self.op) {
+            .bcond, .cbz, .cbnz, .tbz, .tbnz => true,
+            else => false,
+        };
+    }
+};
+
+pub fn signExtend(v: u64, comptime bits: u6) i64 {
+    const shift: u6 = @intCast(64 - @as(u32, bits));
+    const x: i64 = @bitCast(v << shift);
+    return x >> shift;
+}
+
+fn bit(w: u32, n: u5) u32 {
+    return (w >> n) & 1;
+}
+
+fn mask(w: u32, m: u32, v: u32) bool {
+    return (w & m) == v;
+}
+
+/// Decode one instruction word.
+pub fn decode(w: u32, addr: u64) DecodeError!Insn {
+    var i: Insn = .{ .addr = addr, .raw = w, .op = .nop };
+    const sf: u8 = @intCast(bit(w, 31));
+
+    // ---- NOP / RET / BR
+    if (w == 0xD503201F) {
+        i.op = .nop;
+        return i;
+    }
+    if (mask(w, 0xFFFFFC1F, 0xD65F0000)) {
+        i.op = .ret;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        return i;
+    }
+
+    // ---- Unconditional branch immediate  B / BL
+    if (mask(w, 0x7C000000, 0x14000000)) {
+        const imm26: u32 = w & 0x03FFFFFF;
+        i.op = .b;
+        i.target = @bitCast(@as(i64, @bitCast(addr)) +% (signExtend(imm26, 26) * 4));
+        return i;
+    }
+
+    // ---- B.cond
+    if (mask(w, 0xFF000010, 0x54000000)) {
+        const imm19: u32 = (w >> 5) & 0x7FFFF;
+        i.op = .bcond;
+        i.cond = @intCast(w & 0xF);
+        i.target = @bitCast(@as(i64, @bitCast(addr)) +% (signExtend(imm19, 19) * 4));
+        return i;
+    }
+
+    // ---- CBZ / CBNZ
+    if (mask(w, 0x7E000000, 0x34000000)) {
+        const imm19: u32 = (w >> 5) & 0x7FFFF;
+        i.op = if (bit(w, 24) == 1) .cbnz else .cbz;
+        i.size = if (sf == 1) 8 else 4;
+        i.rd = @intCast(w & 0x1F);
+        i.target = @bitCast(@as(i64, @bitCast(addr)) +% (signExtend(imm19, 19) * 4));
+        return i;
+    }
+
+    // ---- TBZ / TBNZ
+    if (mask(w, 0x7E000000, 0x36000000)) {
+        const imm14: u32 = (w >> 5) & 0x3FFF;
+        const b5: u8 = @intCast(bit(w, 31));
+        i.op = if (bit(w, 24) == 1) .tbnz else .tbz;
+        i.rd = @intCast(w & 0x1F);
+        i.shift = (@as(u8, @intCast((w >> 19) & 0x1F))) | (b5 << 5);
+        i.target = @bitCast(@as(i64, @bitCast(addr)) +% (signExtend(imm14, 14) * 4));
+        return i;
+    }
+
+    // ---- ADD/SUB immediate   (rd/rn == 31 means SP)
+    if (mask(w, 0x1F000000, 0x11000000)) {
+        const is_sub = bit(w, 30) == 1;
+        const set_flags = bit(w, 29) == 1;
+        var imm12: u64 = (w >> 10) & 0xFFF;
+        const sh: u5 = @intCast(bit(w, 22));
+        if (sh == 1) imm12 <<= 12;
+        i.op = if (is_sub)
+            (if (set_flags) Op.subs_imm else Op.sub_imm)
+        else
+            (if (set_flags) Op.adds_imm else Op.add_imm);
+        i.size = if (sf == 1) 8 else 4;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.imm = @intCast(imm12);
+        return i;
+    }
+
+    // ---- ADD/SUB shifted register
+    if (mask(w, 0x1F200000, 0x0B000000)) {
+        const is_sub = bit(w, 30) == 1;
+        const set_flags = bit(w, 29) == 1;
+        i.op = if (is_sub)
+            (if (set_flags) Op.subs_reg else Op.sub_reg)
+        else
+            (if (set_flags) Op.adds_reg else Op.add_reg);
+        i.size = if (sf == 1) 8 else 4;
+        i.shift = @intCast((w >> 22) & 3);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        i.imm = @intCast((w >> 10) & 0x3F); // shift amount
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        return i;
+    }
+
+    // ---- Logical shifted register
+    if (mask(w, 0x1F000000, 0x0A000000)) {
+        const opc: u32 = (w >> 29) & 3;
+        i.op = switch (opc) {
+            0 => Op.and_reg,
+            1 => Op.orr_reg,
+            2 => Op.eor_reg,
+            3 => Op.ands_reg,
+            else => unreachable,
+        };
+        i.size = if (sf == 1) 8 else 4;
+        i.shift = @intCast((w >> 22) & 3);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        i.imm = @intCast((w >> 10) & 0x3F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        return i;
+    }
+
+    // ---- Move wide immediate
+    if (mask(w, 0x1F800000, 0x12800000)) {
+        const opc: u32 = (w >> 29) & 3;
+        const hw: u8 = @intCast((w >> 21) & 3);
+        const imm16: u64 = (w >> 5) & 0xFFFF;
+        i.size = if (sf == 1) 8 else 4;
+        i.rd = @intCast(w & 0x1F);
+        i.shift = hw * 16;
+        switch (opc) {
+            0 => {
+                i.op = .movn;
+                i.imm = @bitCast(~(imm16 << @intCast(hw * 16)));
+            },
+            2 => {
+                i.op = .movz;
+                i.imm = @intCast(imm16 << @intCast(hw * 16));
+            },
+            3 => {
+                i.op = .movk;
+                i.imm = @intCast(imm16);
+            },
+            else => return error.Unsupported,
+        }
+        return i;
+    }
+
+    // ---- EXTR  (ROR immediate)
+    if (mask(w, 0x1F800000, 0x13800000)) {
+        i.op = .ror_imm;
+        i.size = if (sf == 1) 8 else 4;
+        i.rm = @intCast((w >> 16) & 0x1F);
+        i.imm = @intCast((w >> 10) & 0x3F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        return i;
+    }
+
+    // ---- Bitfield: only the aliases the corpus needs
+    if (mask(w, 0x1F800000, 0x13000000)) {
+        const opc: u32 = (w >> 29) & 3;
+        const immr: u6 = @intCast((w >> 16) & 0x3F);
+        const imms: u6 = @intCast((w >> 10) & 0x3F);
+        const bits: u6 = if (sf == 1) 63 else 31;
+        i.size = if (sf == 1) 8 else 4;
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        switch (opc) {
+            2 => { // UBFM
+                if (immr == 0 and imms == bits) {
+                    i.op = .uxtw; // UXTB/H/W family collapsed to width
+                    return i;
+                }
+                if (imms == bits and immr != 0) {
+                    i.op = .lsr_imm;
+                    i.imm = @intCast(immr);
+                    return i;
+                }
+                if (imms +% 1 == immr or (imms +% 1) & 0x3F == immr) {
+                    i.op = .lsl_imm;
+                    i.imm = @intCast(63 - imms);
+                    if (sf == 0) i.imm = @intCast(31 - imms);
+                    return i;
+                }
+                return error.Unsupported;
+            },
+            0 => { // SBFM
+                if (imms == bits and immr != 0) {
+                    i.op = .asr_imm;
+                    i.imm = @intCast(immr);
+                    return i;
+                }
+                if (immr == 0 and imms == 31 and sf == 1) {
+                    i.op = .sxtw;
+                    return i;
+                }
+                return error.Unsupported;
+            },
+            else => return error.Unsupported,
+        }
+    }
+
+    // ---- UDIV / SDIV (Data-processing 2-source)
+    if (mask(w, 0x7FE0FC00, 0x1AC00800) or mask(w, 0x7FE0FC00, 0x1AC00C00)) {
+        i.op = if (mask(w, 0x7FE0FC00, 0x1AC00C00)) Op.sdiv else Op.udiv;
+        i.size = if (sf == 1) 8 else 4;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        return i;
+    }
+
+    // ---- MADD / MSUB / UMULH
+    if (mask(w, 0x7F000000, 0x1B000000)) {
+        const op21: u3 = @intCast((w >> 21) & 7);
+        i.size = if (sf == 1) 8 else 4;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.ra = @intCast((w >> 10) & 0x1F);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        switch (op21) {
+            0 => {
+                // bit15 (o0) separates MADD from MSUB; Ra == 31 makes it MUL.
+                if (bit(w, 15) == 1) {
+                    i.op = .msub;
+                } else if (i.ra == 31) {
+                    i.op = .mul;
+                } else {
+                    i.op = .madd;
+                }
+            },
+            6 => i.op = .umulh,
+            else => return error.Unsupported,
+        }
+        return i;
+    }
+
+    // ---- Conditional select family
+    if (mask(w, 0x1FE00000, 0x1A800000)) {
+        const op2: u2 = @intCast((w >> 10) & 3);
+        const o2: u1 = @intCast(bit(w, 30));
+        _ = o2;
+        i.size = if (sf == 1) 8 else 4;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rm = @intCast((w >> 16) & 0x1F);
+        i.cond = @intCast((w >> 12) & 0xF);
+        const inv = bit(w, 30) == 1;
+        i.op = switch (op2) {
+            0 => if (inv) Op.csinv else Op.csel,
+            1 => if (inv) Op.csneg else Op.csinc,
+            else => return error.Unsupported,
+        };
+        return i;
+    }
+
+    // ---- Load / store, unsigned immediate and unscaled
+    //   size 111 0 01 opc imm12 Rn Rt   (unsigned offset)
+    //   size 111 0 00 opc 0 ii imm9 Rn Rt (unscaled, LDUR/STUR)
+    if (mask(w, 0x3B000000, 0x39000000) and bit(w, 26) == 0) {
+        const size_bits: u3 = @intCast((w >> 30) & 3);
+        const opc: u2 = @intCast((w >> 22) & 3);
+        const scaled: u1 = @intCast(bit(w, 24));
+        i.size = @as(u8, 1) << size_bits;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        if (opc == 0) i.op = .str else if (opc == 1) i.op = .ldr else return error.Unsupported;
+        if (scaled == 1) {
+            i.imm = @intCast(((w >> 10) & 0xFFF) << size_bits);
+        } else {
+            i.imm = signExtend((w >> 12) & 0x1FF, 9);
+        }
+        return i;
+    }
+
+    return error.Unsupported;
+}
+
+// ---------------------------------------------------------------------------
+// Program: contiguous decoded range with address->index resolution.
+// ---------------------------------------------------------------------------
+
+pub const Program = struct {
+    alloc: std.mem.Allocator,
+    base: u64,
+    insns: []Insn,
+    /// Index of each unconditional fallthrough successor and branch targets.
+    block_starts: []usize,
+
+    pub fn deinit(self: *Program) void {
+        self.alloc.free(self.insns);
+        self.alloc.free(self.block_starts);
+    }
+
+    pub fn indexOfAddr(self: *const Program, addr: u64) ?usize {
+        if (addr < self.base) return null;
+        const delta = addr - self.base;
+        if (delta % 4 != 0) return null;
+        const idx: usize = @intCast(delta / 4);
+        if (idx >= self.insns.len) return null;
+        return idx;
+    }
+};
+
+/// Decode a contiguous code range. Stops at the first `ret` and requires every
+/// branch target to land inside the decoded range: a truncated function must
+/// fail loudly, not be silently mis-translated.
+pub fn decodeFunction(
+    alloc: std.mem.Allocator,
+    code: []const u8,
+    base_addr: u64,
+) !Program {
+    var list: std.ArrayList(Insn) = .empty;
+    errdefer list.deinit(alloc);
+
+    var off: usize = 0;
+    while (off + 4 <= code.len) : (off += 4) {
+        const w = std.mem.readInt(u32, code[off..][0..4], .little);
+        const insn = decode(w, base_addr + off) catch |e| {
+            std.debug.print("ip2pwa: unsupported instruction at 0x{x} word=0x{x:0>8} ({t})\n", .{ base_addr + off, w, e });
+            return e;
+        };
+        try list.append(alloc, insn);
+        if (insn.op == .ret) {
+            off += 4;
+            break;
+        }
+    }
+    if (list.items.len == 0) return error.EmptyFunction;
+    if (list.items[list.items.len - 1].op != .ret) return error.NoTerminator;
+
+    // Resolve targets and collect block starts.
+    var starts: std.ArrayList(usize) = .empty;
+    errdefer starts.deinit(alloc);
+    try starts.append(alloc, 0);
+
+    const insns = list.items;
+    for (insns, 0..) |insn, idx| {
+        if (!insn.isTerminator()) continue;
+        if (insn.op != .ret) {
+            const t = indexOf(insns, base_addr, insn.target) orelse return error.BranchOutOfRange;
+            try starts.append(alloc, t);
+        }
+        if (idx + 1 < insns.len) try starts.append(alloc, idx + 1);
+    }
+    std.mem.sort(usize, starts.items, {}, std.sort.asc(usize));
+    // dedupe
+    var w: usize = 0;
+    for (starts.items) |s| {
+        if (w == 0 or starts.items[w - 1] != s) {
+            starts.items[w] = s;
+            w += 1;
+        }
+    }
+    starts.shrinkRetainingCapacity(w);
+
+    return .{
+        .alloc = alloc,
+        .base = base_addr,
+        .insns = try list.toOwnedSlice(alloc),
+        .block_starts = try starts.toOwnedSlice(alloc),
+    };
+}
+
+fn indexOf(insns: []const Insn, base: u64, addr: u64) ?usize {
+    if (addr < base) return null;
+    const delta = addr - base;
+    if (delta % 4 != 0) return null;
+    const idx: usize = @intCast(delta / 4);
+    if (idx >= insns.len) return null;
+    return idx;
+}
+
+// ---------------------------------------------------------------------------
+// Reference interpreter (Camino B). Oracle for the translator.
+// ---------------------------------------------------------------------------
+
+pub const Flags = struct {
+    n: bool = false,
+    z: bool = false,
+    c: bool = false,
+    v: bool = false,
+
+    pub fn eval(self: Flags, cond: u8) bool {
+        return switch (cond) {
+            0x0 => self.z, // eq
+            0x1 => !self.z, // ne
+            0x2 => self.c, // cs
+            0x3 => !self.c, // cc
+            0x4 => self.n, // mi
+            0x5 => !self.n, // pl
+            0x6 => self.v, // vs
+            0x7 => !self.v, // vc
+            0x8 => self.c and !self.z, // hi
+            0x9 => !self.c or self.z, // ls
+            0xA => self.n == self.v, // ge
+            0xB => self.n != self.v, // lt
+            0xC => !self.z and (self.n == self.v), // gt
+            0xD => self.z or (self.n != self.v), // le
+            0xE => true, // al
+            else => true,
+        };
+    }
+};
+
+pub const Machine = struct {
+    x: [31]u64 = [_]u64{0} ** 31,
+    sp: u64,
+    flags: Flags = .{},
+    mem: []u8,
+    pc: usize = 0,
+    steps: u64 = 0,
+};
+
+pub const RunError = error{
+    OutOfBounds,
+    StepLimit,
+    Unsupported,
+    NoReturn,
+};
+
+pub const default_sp: u64 = 64 * 1024; // top of a single 64 KiB page
+
+fn loadN(m: *Machine, addr: u64, comptime n: usize) RunError![n]u8 {
+    const a: usize = @intCast(addr);
+    if (a + n > m.mem.len) return error.OutOfBounds;
+    var out: [n]u8 = undefined;
+    @memcpy(&out, m.mem[a .. a + n]);
+    return out;
+}
+
+fn storeN(m: *Machine, addr: u64, bytes: []const u8) RunError!void {
+    const a: usize = @intCast(addr);
+    if (a + bytes.len > m.mem.len) return error.OutOfBounds;
+    @memcpy(m.mem[a .. a + bytes.len], bytes);
+    return;
+}
+
+fn shifter(value: u64, kind: u8, amount: u8, size: u8) u64 {
+    if (size == 4) {
+        const v: u32 = @truncate(value);
+        const a5: u5 = @intCast(amount % 32);
+        const r: u32 = switch (kind) {
+            0 => v << a5,
+            1 => v >> a5,
+            2 => @bitCast(@as(i32, @bitCast(v)) >> a5),
+            else => std.math.rotr(u32, v, a5),
+        };
+        return r;
+    }
+    const a6: u6 = @intCast(amount % 64);
+    const r: u64 = switch (kind) {
+        0 => value << a6,
+        1 => value >> a6,
+        2 => @bitCast(@as(i64, @bitCast(value)) >> a6),
+        else => std.math.rotr(u64, value, a6),
+    };
+    return r;
+}
+
+fn setSubFlags(m: *Machine, a: u64, b: u64, res: u64, size: u8) void {
+    const sign_mask: u64 = if (size == 8) 0x8000_0000_0000_0000 else 0x8000_0000;
+    const trunc: u64 = if (size == 8) res else res & 0xFFFF_FFFF;
+    m.flags.n = (trunc & sign_mask) != 0;
+    m.flags.z = trunc == 0;
+    const ua = if (size == 8) a else a & 0xFFFF_FFFF;
+    const ub = if (size == 8) b else b & 0xFFFF_FFFF;
+    m.flags.c = ua >= ub;
+    const diff = (ua ^ ub) & (ua ^ trunc);
+    m.flags.v = (diff & sign_mask) != 0;
+}
+
+fn setAddFlags(m: *Machine, a: u64, b: u64, res: u64, size: u8) void {
+    const sign_mask: u64 = if (size == 8) 0x8000_0000_0000_0000 else 0x8000_0000;
+    const trunc: u64 = if (size == 8) res else res & 0xFFFF_FFFF;
+    m.flags.n = (trunc & sign_mask) != 0;
+    m.flags.z = trunc == 0;
+    const ua: u64 = if (size == 8) a else a & 0xFFFFFFFF;
+    const ub: u64 = if (size == 8) b else b & 0xFFFFFFFF;
+    const maxv: u64 = if (size == 8) std.math.maxInt(u64) else 0xFFFFFFFF;
+    m.flags.c = ua +% ub > maxv;
+    const sum = (~(ua ^ ub)) & (ua ^ trunc);
+    m.flags.v = (sum & sign_mask) != 0;
+}
+
+pub fn run(program: *const Program, mem: []u8, args: []const u64, step_limit: u64) RunError!Machine {
+    var m = Machine{ .mem = mem, .sp = default_sp };
+    for (args, 0..) |a, k| {
+        if (k >= 31) break;
+        m.x[k] = a;
+    }
+
+    while (true) {
+        if (m.pc >= program.insns.len) return error.NoReturn;
+        m.steps += 1;
+        if (m.steps > step_limit) return error.StepLimit;
+        const insn = program.insns[m.pc];
+        const pc_next = m.pc + 1;
+        m.pc = pc_next;
+
+        const rd = insn.rd;
+        const rn = insn.rn;
+
+        switch (insn.op) {
+            .nop => {},
+            .movz => {
+                const maskv: u64 = if (insn.size == 8) 0xFFFF_FFFF_FFFF_FFFF else 0xFFFF_FFFF;
+                writeReg(&m, rd, @as(u64, @bitCast(insn.imm)) & maskv, insn.size);
+            },
+            .movn => {
+                const maskv: u64 = if (insn.size == 8) 0xFFFF_FFFF_FFFF_FFFF else 0xFFFF_FFFF;
+                writeReg(&m, rd, @as(u64, @bitCast(insn.imm)) & maskv, insn.size);
+            },
+            .movk => {
+                const cur = readReg(&m, rd, insn.size);
+                const shift: u6 = @intCast(insn.shift);
+                const maskv: u64 = 0xFFFF;
+                const v = (cur & ~(maskv << shift)) | ((@as(u64, @intCast(insn.imm)) & maskv) << shift);
+                writeReg(&m, rd, v, insn.size);
+            },
+            .add_imm, .adds_imm, .sub_imm, .subs_imm => {
+                const a = readRegSp(&m, rn, insn.size);
+                const b: u64 = @intCast(insn.imm);
+                const res = if (insn.op == .add_imm or insn.op == .adds_imm) a +% b else a -% b;
+                const is_flags = insn.op == .adds_imm or insn.op == .subs_imm;
+                if (is_flags) {
+                    if (insn.op == .adds_imm) setAddFlags(&m, a, b, res, insn.size) else setSubFlags(&m, a, b, res, insn.size);
+                }
+                if (rd == 31 and !is_flags) {
+                    m.sp = res;
+                } else if (rd != 31) {
+                    writeReg(&m, rd, res, insn.size);
+                }
+            },
+            .add_reg, .adds_reg, .sub_reg, .subs_reg, .and_reg, .orr_reg, .eor_reg, .ands_reg => {
+                const a = readReg(&m, rn, insn.size);
+                const b = shifter(readReg(&m, insn.rm, insn.size), insn.shift, @intCast(insn.imm), insn.size);
+                const res: u64 = switch (insn.op) {
+                    .add_reg, .adds_reg => a +% b,
+                    .sub_reg, .subs_reg => a -% b,
+                    .and_reg, .ands_reg => a & b,
+                    .orr_reg => a | b,
+                    .eor_reg => a ^ b,
+                    else => unreachable,
+                };
+                const is_flags = insn.op == .adds_reg or insn.op == .subs_reg or insn.op == .ands_reg;
+                if (is_flags) {
+                    if (insn.op == .ands_reg) {
+                        const trunc = if (insn.size == 8) res else res & 0xFFFFFFFF;
+                        const sm: u64 = if (insn.size == 8) 0x8000_0000_0000_0000 else 0x8000_0000;
+                        m.flags.n = (trunc & sm) != 0;
+                        m.flags.z = trunc == 0;
+                        m.flags.c = false;
+                        m.flags.v = false;
+                    } else if (insn.op == .adds_reg) {
+                        setAddFlags(&m, a, b, res, insn.size);
+                    } else {
+                        setSubFlags(&m, a, b, res, insn.size);
+                    }
+                }
+                if (rd != 31) writeReg(&m, rd, res, insn.size);
+            },
+            .lsl_imm, .lsr_imm, .asr_imm => {
+                const v = readReg(&m, rn, insn.size);
+                const kind: u8 = switch (insn.op) {
+                    .lsl_imm => 0,
+                    .lsr_imm => 1,
+                    else => 2,
+                };
+                writeReg(&m, rd, shifter(v, kind, @intCast(insn.imm), insn.size), insn.size);
+            },
+            .ror_imm => {
+                const v = readReg(&m, rn, insn.size);
+                writeReg(&m, rd, shifter(v, 3, @intCast(insn.imm), insn.size), insn.size);
+            },
+            .sxtw => {
+                const v: u32 = @truncate(readReg(&m, rn, 8));
+                writeReg(&m, rd, @bitCast(@as(i64, @as(i32, @bitCast(v)))), 8);
+            },
+            .uxtw => {
+                const v: u32 = @truncate(readReg(&m, rn, 8));
+                writeReg(&m, rd, v, 8);
+            },
+            .mul => {
+                const a = readReg(&m, rn, insn.size);
+                const b = readReg(&m, insn.rm, insn.size);
+                const r = if (insn.size == 8) a *% b else (a & 0xFFFFFFFF) *% (b & 0xFFFFFFFF);
+                writeReg(&m, rd, r, insn.size);
+            },
+            .udiv, .sdiv => {
+                const a = readReg(&m, rn, insn.size);
+                const b = readReg(&m, insn.rm, insn.size);
+                var r: u64 = 0;
+                if (b != 0) {
+                    if (insn.op == .udiv) {
+                        r = a / b;
+                    } else if (insn.size == 8) {
+                        const sa: i64 = @bitCast(a);
+                        const sb: i64 = @bitCast(b);
+                        // INT64_MIN / -1 wraps on ARM; @divTrunc would trap.
+                        r = if (sa == std.math.minInt(i64) and sb == -1) a else @bitCast(@divTrunc(sa, sb));
+                    } else {
+                        const sa: i32 = @bitCast(@as(u32, @truncate(a)));
+                        const sb: i32 = @bitCast(@as(u32, @truncate(b)));
+                        r = if (sa == std.math.minInt(i32) and sb == -1) @intCast(@as(u32, @bitCast(sa))) else @intCast(@as(u32, @bitCast(@divTrunc(sa, sb))));
+                    }
+                }
+                writeReg(&m, rd, r, insn.size);
+            },
+            .madd => {
+                const a = readReg(&m, rn, insn.size);
+                const b = readReg(&m, insn.rm, insn.size);
+                const acc = readReg(&m, insn.ra, insn.size);
+                const prod = if (insn.size == 8) a *% b else (a & 0xFFFFFFFF) *% (b & 0xFFFFFFFF);
+                writeReg(&m, rd, acc +% prod, insn.size);
+            },
+            .msub => {
+                const a = readReg(&m, rn, insn.size);
+                const b = readReg(&m, insn.rm, insn.size);
+                const acc = readReg(&m, insn.ra, insn.size);
+                const prod = if (insn.size == 8) a *% b else (a & 0xFFFFFFFF) *% (b & 0xFFFFFFFF);
+                writeReg(&m, rd, acc -% prod, insn.size);
+            },
+            .umulh => {
+                const a = readReg(&m, rn, 8);
+                const b = readReg(&m, insn.rm, 8);
+                const p: u128 = @as(u128, a) * @as(u128, b);
+                writeReg(&m, rd, @truncate(p >> 64), 8);
+            },
+            .csel, .csinc, .csinv, .csneg => {
+                const taken = m.flags.eval(insn.cond);
+                const a = readReg(&m, rn, insn.size);
+                const b = readReg(&m, insn.rm, insn.size);
+                const alt: u64 = switch (insn.op) {
+                    .csel => b,
+                    .csinc => b +% 1,
+                    .csinv => ~b,
+                    .csneg => 0 -% b,
+                    else => unreachable,
+                };
+                writeReg(&m, rd, if (taken) a else alt, insn.size);
+            },
+            .ldr => {
+                const base_addr = readRegSp(&m, rn, 8);
+                const addr = base_addr +% @as(u64, @bitCast(insn.imm));
+                const v = blk: {
+                    if (insn.size == 8) {
+                        const raw = try loadN(&m, addr, 8);
+                        break :blk std.mem.readInt(u64, &raw, .little);
+                    } else if (insn.size == 4) {
+                        const raw = try loadN(&m, addr, 4);
+                        break :blk std.mem.readInt(u32, &raw, .little);
+                    } else if (insn.size == 2) {
+                        const raw = try loadN(&m, addr, 2);
+                        break :blk std.mem.readInt(u16, &raw, .little);
+                    } else {
+                        const raw = try loadN(&m, addr, 1);
+                        break :blk raw[0];
+                    }
+                };
+                writeReg(&m, rd, v, 8); // zero-extended into the 64-bit register
+            },
+            .str => {
+                const base_addr = readRegSp(&m, rn, 8);
+                const addr = base_addr +% @as(u64, @bitCast(insn.imm));
+                const v = readReg(&m, rd, insn.size);
+                var buf: [8]u8 = undefined;
+                std.mem.writeInt(u64, &buf, v, .little);
+                try storeN(&m, addr, buf[0..insn.size]);
+            },
+            .b => {
+                m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+            },
+            .bcond => {
+                if (m.flags.eval(insn.cond)) {
+                    m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                }
+            },
+            .cbz, .cbnz => {
+                const v = readReg(&m, insn.rd, insn.size);
+                const is_zero = v == 0;
+                const take = if (insn.op == .cbz) is_zero else !is_zero;
+                if (take) {
+                    m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                }
+            },
+            .tbz, .tbnz => {
+                const v = readReg(&m, insn.rd, 8);
+                const bit_set = ((v >> @intCast(insn.shift)) & 1) == 1;
+                const take = if (insn.op == .tbz) !bit_set else bit_set;
+                if (take) {
+                    m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                }
+            },
+            .ret => return m,
+        }
+    }
+}
+
+fn readReg(m: *const Machine, r: u8, size: u8) u64 {
+    if (r == 31) return 0;
+    const v = m.x[r];
+    return if (size == 8) v else v & 0xFFFFFFFF;
+}
+
+fn readRegSp(m: *const Machine, r: u8, size: u8) u64 {
+    if (r == 31) return m.sp;
+    return readReg(m, r, size);
+}
+
+fn writeReg(m: *Machine, r: u8, v: u64, size: u8) void {
+    if (r == 31) return;
+    m.x[r] = if (size == 8) v else v & 0xFFFFFFFF;
+}
+
+test "flags: sub sets C on no-borrow" {
+    var fl: Flags = .{};
+    _ = &fl;
+    // 5 - 3 = 2, no borrow -> C=1, Z=0, N=0
+    const a: u64 = 5;
+    const b: u64 = 3;
+    var m = Machine{ .mem = &[_]u8{}, .sp = 0 };
+    setSubFlags(&m, a, b, a -% b, 8);
+    try std.testing.expect(m.flags.c);
+    try std.testing.expect(!m.flags.z);
+    try std.testing.expect(!m.flags.n);
+}
+
+test "hi condition is unsigned greater" {
+    var m = Machine{ .mem = &[_]u8{}, .sp = 0 };
+    setSubFlags(&m, 4, 3, 1, 8);
+    try std.testing.expect(m.flags.eval(0x8)); // hi
+    setSubFlags(&m, 3, 3, 0, 8);
+    try std.testing.expect(!m.flags.eval(0x8));
+}

@@ -1,0 +1,4 @@
+.zig-cache/
+zig-out/
+evidence/*/_x/
+corpus/*/build/

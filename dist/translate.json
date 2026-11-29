@@ -1,0 +1,11 @@
+{
+"schema": "ip2pwa.translate.v0",
+"symbol": "ip2pwa_calc",
+"section": "__TEXT.__text",
+"vaddr": "100004000",
+"instructions": 40,
+"blocks": 1,
+"wasm_bytes": 882,
+"wasm_sha256": "132935f47a45728e3bc2e1080957e976c8532f417808d62e05409622bacb62e2",
+"op_histogram": {"movk": 7, "ret": 1, "lsr_imm": 1, "csel": 1, "eor_reg": 5, "sub_reg": 1, "lsl_imm": 5, "movz": 4, "ror_imm": 1, "subs_imm": 1, "add_reg": 8, "add_imm": 1, "umulh": 1, "msub": 1, "subs_reg": 1, "csneg": 1}
+}

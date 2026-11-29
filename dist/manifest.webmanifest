@@ -1,0 +1,11 @@
+{
+  "name": "ip2pwa · IP2PWA-001",
+  "short_name": "ip2pwa",
+  "description": "Translated ARM64 iOS function executed as WebAssembly",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": []
+}

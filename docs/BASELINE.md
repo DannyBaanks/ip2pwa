@@ -177,6 +177,37 @@ out      868205                    estado analizado
 Las dos cosas en la misma carga: analizar un `.ipa` arbitrario y ejecutar el
 módulo traducido.
 
+## Phase 3e — multi-function (2026-11-29)
+
+`IP2PWA-004` exercises three things a leaf cannot: a call to another function
+(`ip2pwa_chain → fold`), real recursion (`fold → fold`, non-tail), and a tail
+call (`fold` ends with `b _mix`).
+
+| Artifact | Instructions | Blocks | wasm |
+|---|---|---|---|
+| `004` `-O2` | 33 | 8 | 34 373 B |
+| `004` `-O0` | 59 | 11 | 34 898 B |
+
+Gate: 6 vectors × 5 paths (native, interp O2/O0, wasm O2/O0), all equal. The
+rest of the gate (001/002 + negative control) still passes.
+
+Instructions added for this phase: `stp/ldp` (offset, pre- and post-indexed),
+`ldur/stur` and pre/post-indexed single load/store, plus tail-call semantics in
+decoder, interpreter and emitter.
+
+### What it unlocks in a real binary
+
+```
+ip2pwa closures ISyWebKit-unsigned.ipa
+symbols=3450 closures_ok=484 needs_external=473 undecodable=2493
+largest closures:
+  fns=  2 insns=   87  _...PageMetadataV10CodingKeysOSYAASY8rawValue...
+```
+
+344 more functions than the leaf-only pipeline could reach (+40%). The 473 that
+"need external" call into a dylib — that is bind resolution, the next wall, not
+a decoding bug. The 2493 undecodable do indirect calls (`blr`/`br`) or atomics.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

@@ -4,6 +4,7 @@ const a64 = @import("a64.zig");
 const wasm = @import("wasm.zig");
 const extract = @import("extract.zig");
 const image_mod = @import("image.zig");
+const program_builder = @import("program_builder.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -97,8 +98,7 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
         loc = next;
     }
 
-    const new_addr = image_mod.new_base + (loc.vaddr - img.orig_base);
-    const program = try a64.decodeFunction(ctx.alloc, loc.code, new_addr);
+    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base);
     return .{ .program = program, .loc = loc, .image = img };
 }
 
@@ -317,6 +317,76 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+
+    if (std.mem.eql(u8, cmd, "closures")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        const img = try image_mod.load(ctx.alloc, &parsed, true);
+        const st = parsed.symtab orelse {
+            try ctx.stdout.writeStreamingAll(io, "no symbol table\n");
+            return;
+        };
+        const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+        if (strtab_end > thin.len) return;
+
+        var best: [8]struct { name: []const u8, fns: usize, insns: usize } = undefined;
+        var nbest: usize = 0;
+        var total: usize = 0;
+        var ok: usize = 0;
+        var failed_outside: usize = 0;
+        var failed_decode: usize = 0;
+
+        var i: usize = 0;
+        while (i < st.nsyms) : (i += 1) {
+            const off = @as(usize, st.symoff) + i * 16;
+            if (off + 16 > thin.len) break;
+            const n_strx = std.mem.readInt(u32, thin[off..][0..4], .little);
+            const n_type = thin[off + 4];
+            const n_value = std.mem.readInt(u64, thin[off + 8..][0..8], .little);
+            if ((n_type & 0x0e) != 0x0e) continue;
+            if (n_strx >= thin[st.stroff..strtab_end].len) continue;
+            const nz = thin[st.stroff..strtab_end][n_strx..];
+            const e = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+            const name = nz[0..e];
+            total += 1;
+
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base) catch |err| {
+                switch (err) {
+                    error.CallTargetOutsideImage, error.BranchOutsideFunction => failed_outside += 1,
+                    else => failed_decode += 1,
+                }
+                continue;
+            };
+            defer prog.deinit();
+            ok += 1;
+            const s2 = program_builder.stats(&prog);
+            var slot: usize = nbest;
+            if (nbest < best.len) nbest += 1 else {
+                slot = 0;
+                for (best[0..nbest], 0..) |b, bi| {
+                    if (b.insns < best[slot].insns) slot = bi;
+                }
+                if (best[slot].insns >= s2.instructions) continue;
+            }
+            best[slot] = .{ .name = name, .fns = s2.functions, .insns = s2.instructions };
+        }
+
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} needs_external={d} undecodable={d}\n", .{
+            total, ok, failed_outside, failed_decode,
+        }));
+        try ctx.stdout.writeStreamingAll(io, "largest closures:\n");
+        for (best[0..nbest]) |x| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  fns={d:>3} insns={d:>5}  {s}\n", .{ x.fns, x.insns, x.name }));
+        }
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "image")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
@@ -375,7 +445,9 @@ pub fn main(init: std.process.Init) !void {
         try o.raw(",\n");
         try o.kvInt("instructions", lp.program.insns.len);
         try o.raw(",\n");
-        try o.kvInt("blocks", lp.program.block_starts.len);
+        try o.kvInt("functions", lp.program.funcs.len);
+        try o.raw(",\n");
+        try o.kvInt("blocks", program_builder.stats(&lp.program).blocks);
         try o.raw(",\n");
         try o.kvInt("wasm_bytes", mod.bytes.len);
         try o.raw(",\n");
@@ -413,7 +485,7 @@ pub fn main(init: std.process.Init) !void {
 
         var b: [512]u8 = undefined;
         const line = try std.fmt.bufPrint(&b, "translated sym={s} insns={d} blocks={d} wasm={d}B sha={x}\n", .{
-            pair.sym, lp.program.insns.len, lp.program.block_starts.len, mod.bytes.len, sha,
+            pair.sym, lp.program.insns.len, program_builder.stats(&lp.program).blocks, mod.bytes.len, sha,
         });
         try ctx.stdout.writeStreamingAll(io, line);
         return;

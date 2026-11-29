@@ -16,6 +16,9 @@ const types = @import("macho/types.zig");
 
 pub const new_base: u64 = 0x1000; // leaves a null guard page
 pub const stack_bytes: u64 = 64 * 1024;
+/// x0..x30 plus sp: 32 slots of 8 bytes. Lives between the image and the stack
+/// so translated functions can share a register file across calls.
+pub const regfile_bytes: u64 = 32 * 8;
 
 pub const Seg = struct {
     name: []const u8,
@@ -32,6 +35,7 @@ pub const Layout = struct {
     mem: []u8, // indexed by new virtual address
     orig_base: u64,
     stack_top: u64,
+    regfile_base: u64,
     segments: []Seg,
     chained_fixups: usize,
     classic_rebases: usize,
@@ -93,7 +97,8 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
 
     if (end - orig_base > 256 * 1024 * 1024) return LoadError.ImageTooLarge;
     const span: usize = @intCast(end - orig_base);
-    const stack_top = std.mem.alignForward(u64, new_base + span, 16) + stack_bytes;
+    const regfile_base = std.mem.alignForward(u64, new_base + span, 16);
+    const stack_top = std.mem.alignForward(u64, regfile_base + regfile_bytes, 16) + stack_bytes;
     const mem_len: usize = @intCast(stack_top);
 
     const mem = try alloc.alloc(u8, mem_len);
@@ -236,6 +241,7 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
         .mem = mem,
         .orig_base = orig_base,
         .stack_top = stack_top,
+        .regfile_base = regfile_base,
         .segments = segs[0..nseg],
         .chained_fixups = chained,
         .classic_rebases = classic,

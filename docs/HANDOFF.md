@@ -41,12 +41,17 @@ data. Emit only the segments reachable from the function's `adrp`/`adr`
 constants (plus `__DATA*`), and the probe should drop to a few KB. Do not skip
 `__TEXT` blindly: literal pools live there.
 
-### 2. Multi-function modules
+### 2. Multi-function modules — DONE (2026-11-29)
 
-- Resolve `bl` targets inside the image; out-of-image targets must be
-  `Unsupported`, never a stub.
-- One wasm function per guest function, plus a `call_indirect` table.
-- Still no shims: `IP2PWA-002 (memory and state)` is the natural next corpus item.
+- `bl` targets resolve inside the image; out-of-image targets abort with
+  `CallTargetOutsideImage` (no stubs).
+- One wasm function per guest function, direct `call` (no indirect table yet
+  because `blr` is still unsupported).
+- Recursion and tail calls (`b` to another function entry) work; verified by
+  `corpus/004_multi_function` and by 484 closures found in ISyWebKit.
+
+Next in this line: indirect calls (`blr` → `call_indirect` with a jump table)
+and atomics (`casp`/`ldaxr`). Both are needed before real Swift bodies decode.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

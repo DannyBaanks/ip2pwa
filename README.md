@@ -19,6 +19,7 @@ it is not evidence.
 | 3b — image relocation | `DEMONSTRATED` (chained fixups + classic rebase), with a negative control that must diverge |
 | 3c — real app artifact | `DEMONSTRATED` on the ISyWebKit IPA: a function compiled inside the shipped app, translated and executed inside the ISyMusic PWA |
 | 3d — inspector in the browser | `DEMONSTRATED`: the same Zig inspector, compiled to wasm32, opens any `.ipa` inside ISyMusic and its verdict matches the CLI |
+| 3e — multi-function | `DEMONSTRATED`: call closure over `bl`, recursion, tail calls and `stp`/`ldp` prologues; on ISyWebKit 345 leaves become 484 translatable closures |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -95,6 +96,22 @@ single source of truth shared with the CLI, so the page cannot disagree with
 Measured: `DmProbe.ipa`, `ISyWebKit-unsigned.ipa`, `IysCodeMovil.ipa` — same
 verdict, imports, ObjC/Swift counts and cryptid in both. In headless Chrome the
 page renders the report and, in the same load, `run(7,11,13) = 868205`.
+
+## Multi-function
+
+`ip2pwa translate` now follows `bl` from the entry symbol and translates the
+whole closure. `ip2pwa closures <ipa>` measures how much of a real binary is
+reachable that way.
+
+Measured on `ISyWebKit-unsigned.ipa` (3450 symbols): **484 closures fully
+translatable**, 473 need symbols from a dylib (out of image), 2493 hit
+instructions not implemented yet (`blr`, `br`, atomics). Before this change the
+same binary offered 345 leaves.
+
+Design: registers live in a 32-slot file in linear memory between the image and
+the stack, so a guest `bl` is a plain wasm `call` and caller/callee-saved
+behaviour falls out of the guest code instead of being re-implemented. Blocks
+are still dispatched by `pc`; a call ends its block and continues in the next.
 
 ## Layout
 

@@ -1,0 +1,252 @@
+//! Construcción del programa: desde una función de entrada, sigue las llamadas
+//! (`bl`) y decodifica la clausura completa.
+//!
+//! Dos decisiones que importan:
+//!
+//! 1. **Decodificación por CFG, no lineal.** Un decodificador lineal se come los
+//!    literal pools que el compilador deja dentro del rango de la función. Aquí
+//!    sólo se decodifica lo alcanzable desde la entrada (fallthrough, saltos y
+//!    llamadas), así que los pools nunca se interpretan como código.
+//!
+//! 2. **Decodificar en la dirección nueva.** Las instrucciones se decodifican
+//!    ya desplazadas, para que `adrp`/`adr` calculen direcciones dentro de la
+//!    memoria de wasm sin ningún parámetro extra en los emisores.
+const std = @import("std");
+const a64 = @import("a64.zig");
+const parser = @import("macho/parser.zig");
+const extract = @import("extract.zig");
+
+pub const Error = error{
+    NoTextSection,
+    EntryNotInText,
+    UnsupportedInstruction,
+    BranchOutsideFunction,
+    CallTargetOutsideImage,
+    TooManyFunctions,
+    EmptyFunction,
+};
+
+pub const max_functions = 768;
+pub const max_insns = 200_000;
+
+pub const Stats = struct {
+    functions: usize,
+    instructions: usize,
+    blocks: usize,
+};
+
+fn zstr(buf: []const u8) []const u8 {
+    const e = std.mem.indexOfScalar(u8, buf, 0) orelse buf.len;
+    return buf[0..e];
+}
+
+const Text = struct { addr: u64, size: u64 };
+
+fn findText(parsed: *const parser.ParsedMachO) ?Text {
+    for (parsed.segments) |seg| {
+        for (seg.sections) |sec| {
+            if (!std.mem.eql(u8, zstr(&sec.sectname), "__text")) continue;
+            return .{ .addr = sec.addr, .size = sec.size };
+        }
+    }
+    return null;
+}
+
+/// Decode the reachable instruction graph of one function.
+fn decodeCfg(
+    alloc: std.mem.Allocator,
+    code: []const u8, // bytes from the function's first instruction to section end
+    base: u64, // address of code[0] (already slid)
+    window_end: u64, // exclusive; first address that belongs to another function
+    calls: *std.ArrayList(u64),
+) ![]a64.Insn {
+    var seen = std.AutoHashMap(u64, void).init(alloc);
+    defer seen.deinit();
+    var work: std.ArrayList(u64) = .empty;
+    defer work.deinit(alloc);
+    var list: std.ArrayList(a64.Insn) = .empty;
+    errdefer list.deinit(alloc);
+
+    try work.append(alloc, base);
+    while (work.pop()) |addr| {
+        if (addr < base or addr >= window_end) {
+            std.debug.print("ip2pwa: branch 0x{x} outside function [0x{x},0x{x})\n", .{ addr, base, window_end });
+            return Error.BranchOutsideFunction;
+        }
+        if ((addr - base) % 4 != 0) return Error.UnsupportedInstruction;
+        if (seen.contains(addr)) continue;
+        try seen.put(addr, {});
+
+        const off: usize = @intCast(addr - base);
+        if (off + 4 > code.len) return Error.UnsupportedInstruction;
+        const w = std.mem.readInt(u32, code[off..][0..4], .little);
+        const insn = a64.decode(w, addr) catch |e| {
+            std.debug.print("ip2pwa: unsupported at 0x{x} word=0x{x:0>8} ({t})\n", .{ addr, w, e });
+            return Error.UnsupportedInstruction;
+        };
+        try list.append(alloc, insn);
+
+        switch (insn.op) {
+            .ret => {},
+            .b => {
+                // A branch out of the window is a tail call: the callee returns
+                // straight to OUR caller, so it becomes a call edge and the
+                // current frame is replaced (no push).
+                if (insn.target >= base and insn.target < window_end) {
+                    try work.append(alloc, insn.target);
+                } else {
+                    try calls.append(alloc, insn.target);
+                }
+            },
+            .bcond, .cbz, .cbnz, .tbz, .tbnz => {
+                try work.append(alloc, insn.target);
+                try work.append(alloc, addr + 4);
+            },
+            .bl => {
+                try calls.append(alloc, insn.target);
+                try work.append(alloc, addr + 4);
+            },
+            else => try work.append(alloc, addr + 4),
+        }
+    }
+
+    std.mem.sort(a64.Insn, list.items, {}, struct {
+        fn lt(_: void, x: a64.Insn, y: a64.Insn) bool {
+            return x.addr < y.addr;
+        }
+    }.lt);
+    return list.toOwnedSlice(alloc);
+}
+
+/// Build the call closure rooted at `entry_guest`, decoding at `guest + slide`.
+pub fn build(
+    alloc: std.mem.Allocator,
+    parsed: *const parser.ParsedMachO,
+    entry_guest: u64,
+    orig_base: u64,
+    new_base: u64,
+) !a64.Program {
+    // guest address -> address inside wasm linear memory
+    const slid = struct {
+        fn f(g: u64, ob: u64, nb: u64) u64 {
+            return nb + (g - ob);
+        }
+    }.f;
+    const text = findText(parsed) orelse return Error.NoTextSection;
+    const text_end = text.addr + text.size;
+    if (entry_guest < text.addr or entry_guest >= text_end) return Error.EntryNotInText;
+
+    // symbol addresses inside __text (function boundaries)
+    var syms: std.ArrayList(u64) = .empty;
+    defer syms.deinit(alloc);
+    var names = std.AutoHashMap(u64, []const u8).init(alloc);
+    defer names.deinit();
+
+    if (parsed.symtab) |st| {
+        const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+        if (strtab_end <= parsed.raw.len) {
+            const strtab = parsed.raw[st.stroff..strtab_end];
+            var i: usize = 0;
+            while (i < st.nsyms) : (i += 1) {
+                const off = @as(usize, st.symoff) + i * 16;
+                if (off + 16 > parsed.raw.len) break;
+                const n_strx = std.mem.readInt(u32, parsed.raw[off..][0..4], .little);
+                const n_type = parsed.raw[off + 4];
+                const n_value = std.mem.readInt(u64, parsed.raw[off + 8..][0..8], .little);
+                if ((n_type & 0x0e) != 0x0e) continue; // N_SECT
+                if (n_value < text.addr or n_value >= text_end) continue;
+                try syms.append(alloc, n_value);
+                if (n_strx < strtab.len) {
+                    const nz = strtab[n_strx..];
+                    const end = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+                    names.put(n_value, nz[0..end]) catch {};
+                }
+            }
+        }
+    }
+    std.mem.sort(u64, syms.items, {}, std.sort.asc(u64));
+    { // dedupe
+        var w: usize = 0;
+        for (syms.items) |v| {
+            if (w == 0 or syms.items[w - 1] != v) {
+                syms.items[w] = v;
+                w += 1;
+            }
+        }
+        syms.shrinkRetainingCapacity(w);
+    }
+
+    var insns: std.ArrayList(a64.Insn) = .empty;
+    errdefer insns.deinit(alloc);
+    var funcs: std.ArrayList(a64.Func) = .empty;
+    errdefer funcs.deinit(alloc);
+
+    var done = std.AutoHashMap(u64, void).init(alloc);
+    defer done.deinit();
+    var queue: std.ArrayList(u64) = .empty;
+    defer queue.deinit(alloc);
+
+    try queue.append(alloc, entry_guest);
+    while (queue.pop()) |guest_addr| {
+        if (done.contains(guest_addr)) continue;
+        if (funcs.items.len >= max_functions) return Error.TooManyFunctions;
+        if (insns.items.len >= max_insns) return Error.TooManyFunctions;
+        try done.put(guest_addr, {});
+
+        const loc = extract.findAddress(alloc, parsed, guest_addr) catch return Error.EntryNotInText;
+
+        // function extent = up to the next symbol start (or end of __text)
+        var window_guest: u64 = text_end;
+        for (syms.items) |s| {
+            if (s > guest_addr) {
+                window_guest = s;
+                break;
+            }
+        }
+
+        var calls: std.ArrayList(u64) = .empty;
+        defer calls.deinit(alloc);
+
+        const body = try decodeCfg(alloc, loc.code, slid(guest_addr, orig_base, new_base), slid(window_guest, orig_base, new_base), &calls);
+        const blen = body.len;
+        if (blen == 0) {
+            alloc.free(body);
+            return Error.EmptyFunction;
+        }
+
+        const start = insns.items.len;
+        try insns.appendSlice(alloc, body);
+        alloc.free(body);
+        try funcs.append(alloc, .{
+            .name = names.get(guest_addr) orelse "",
+            .addr = slid(guest_addr, orig_base, new_base),
+            .start = start,
+            .len = blen,
+            .end_addr = slid(window_guest, orig_base, new_base),
+        });
+
+        for (calls.items) |target| {
+            if (target < slid(text.addr, orig_base, new_base) or target >= slid(text_end, orig_base, new_base)) {
+                return Error.CallTargetOutsideImage;
+            }
+            try queue.append(alloc, target - new_base + orig_base);
+        }
+    }
+
+    return a64.Program.finalize(alloc, try insns.toOwnedSlice(alloc), try funcs.toOwnedSlice(alloc));
+}
+
+pub fn stats(program: *const a64.Program) Stats {
+    var blocks: usize = 0;
+    for (program.funcs) |f| {
+        // count block starts: first insn + any branch target + fallthrough after a branch
+        blocks += 1;
+        const end = f.start + f.len;
+        var i = f.start;
+        while (i < end) : (i += 1) {
+            const insn = program.insns[i];
+            if (insn.isTerminator() and insn.op != .ret) blocks += 1;
+        }
+    }
+    return .{ .functions = program.funcs.len, .instructions = program.insns.len, .blocks = blocks };
+}

@@ -83,6 +83,14 @@ run_corpus "IP2PWA-002 memory and state" "$ROOT/corpus/002_memory_state" ip2pwa_
   "-1 0 0" \
   "1000007 0 0"
 
+run_corpus "IP2PWA-004 multi-function" "$ROOT/corpus/004_multi_function" ip2pwa_chain \
+  "7 11 0" \
+  "5 9 0" \
+  "0 0 0" \
+  "-3 4 0" \
+  "1000003 6 0" \
+  "1 1 0"
+
 # ---- negative control: relocation must matter --------------------------------
 echo
 echo "== negative control: IP2PWA-002 without image relocation =="

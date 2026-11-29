@@ -48,6 +48,8 @@ pub const Op = enum {
     csneg,
     ldr,
     str,
+    ldp,
+    stp,
     b,
     bl,
     bcond,
@@ -308,6 +310,26 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         return i;
     }
 
+    // ---- LDP/STP (integer pairs: prologue/epilogue)
+    if ((w & 0x3E000000) == 0x28000000) {
+        const opc: u2 = @intCast((w >> 30) & 3);
+        if (opc == 1 or opc == 3) return error.Unsupported; // SIMD/FP pairs
+        // bits 25:23: 0 no-allocate, 1 post-index, 2 signed offset, 3 pre-index
+        const m3: u3 = @intCast((w >> 23) & 7);
+        i.op = if (bit(w, 22) == 1) .ldp else .stp;
+        i.size = if (opc == 2) 8 else 4;
+        i.imm = signExtend((w >> 15) & 0x7F, 7) * @as(i64, if (opc == 2) 8 else 4);
+        i.ra = @intCast((w >> 10) & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.rd = @intCast(w & 0x1F);
+        i.cond = switch (m3) {
+            1 => 1, // post-index
+            3 => 3, // pre-index
+            else => 0, // signed offset / no-allocate (same address math)
+        };
+        return i;
+    }
+
     // ---- LDR/STR (register offset, scaled)
     if (mask(w, 0x3B200C00, 0x38200800)) {
         const size_bits: u3 = @intCast((w >> 30) & 3);
@@ -471,6 +493,21 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         return i;
     }
 
+    // ---- LDR/STR single: unscaled (LDUR/STUR), pre-index, post-index
+    if ((w & 0x3B200000) == 0x38000000 and bit(w, 26) == 0) {
+        const mode: u2 = @intCast((w >> 10) & 3);
+        if (mode == 2) return error.Unsupported; // register offset, handled above
+        const size_bits: u3 = @intCast((w >> 30) & 3);
+        const opc: u2 = @intCast((w >> 22) & 3);
+        i.size = @as(u8, 1) << size_bits;
+        i.rd = @intCast(w & 0x1F);
+        i.rn = @intCast((w >> 5) & 0x1F);
+        i.imm = signExtend((w >> 12) & 0x1FF, 9);
+        i.cond = mode; // 0 unscaled, 1 post, 3 pre
+        if (opc == 0) i.op = .str else if (opc == 1) i.op = .ldr else return error.Unsupported;
+        return i;
+    }
+
     // ---- Load / store, unsigned immediate and unscaled
     //   size 111 0 01 opc imm12 Rn Rt   (unsigned offset)
     //   size 111 0 00 opc 0 ii imm9 Rn Rt (unscaled, LDUR/STUR)
@@ -497,96 +534,68 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
 // Program: contiguous decoded range with address->index resolution.
 // ---------------------------------------------------------------------------
 
+pub const Func = struct {
+    name: []const u8,
+    addr: u64,
+    start: usize,
+    len: usize,
+    end_addr: u64,
+};
+
+pub const AddrEntry = struct { addr: u64, idx: usize };
+
+/// A decoded program: one or more functions sharing one address space.
+/// Instructions from every function live in a single flat array; `table`
+/// maps guest address -> instruction index, so branches and calls resolve the
+/// same way whether they stay inside a function or cross into another.
 pub const Program = struct {
     alloc: std.mem.Allocator,
-    base: u64,
     insns: []Insn,
-    /// Index of each unconditional fallthrough successor and branch targets.
-    block_starts: []usize,
+    funcs: []Func,
+    table: []AddrEntry,
 
     pub fn deinit(self: *Program) void {
         self.alloc.free(self.insns);
-        self.alloc.free(self.block_starts);
+        self.alloc.free(self.funcs);
+        self.alloc.free(self.table);
     }
 
-    pub fn indexOfAddr(self: *const Program, addr: u64) ?usize {
-        if (addr < self.base) return null;
-        const delta = addr - self.base;
-        if (delta % 4 != 0) return null;
-        const idx: usize = @intCast(delta / 4);
-        if (idx >= self.insns.len) return null;
-        return idx;
+    pub fn finalize(alloc: std.mem.Allocator, insns: []Insn, funcs: []Func) !Program {
+        const t = try alloc.alloc(AddrEntry, insns.len);
+        for (insns, 0..) |ins, i| t[i] = .{ .addr = ins.addr, .idx = i };
+        std.mem.sort(AddrEntry, t, {}, struct {
+            fn lt(_: void, a: AddrEntry, b: AddrEntry) bool {
+                return a.addr < b.addr;
+            }
+        }.lt);
+        return .{ .alloc = alloc, .insns = insns, .funcs = funcs, .table = t };
+    }
+
+    pub fn insnIndexAt(self: *const Program, addr: u64) ?usize {
+        var lo: usize = 0;
+        var hi: usize = self.table.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (self.table[mid].addr == addr) return self.table[mid].idx;
+            if (self.table[mid].addr < addr) lo = mid + 1 else hi = mid;
+        }
+        return null;
+    }
+
+    pub fn funcAt(self: *const Program, addr: u64) ?u32 {
+        for (self.funcs, 0..) |f, i| {
+            if (addr >= f.addr and addr < f.end_addr) return @intCast(i);
+        }
+        return null;
+    }
+
+    pub fn funcOfInsn(self: *const Program, insn_idx: usize) ?u32 {
+        for (self.funcs, 0..) |f, i| {
+            if (insn_idx >= f.start and insn_idx < f.start + f.len) return @intCast(i);
+        }
+        return null;
     }
 };
-
-/// Decode a contiguous code range. Stops at the first `ret` and requires every
-/// branch target to land inside the decoded range: a truncated function must
-/// fail loudly, not be silently mis-translated.
-pub fn decodeFunction(
-    alloc: std.mem.Allocator,
-    code: []const u8,
-    base_addr: u64,
-) !Program {
-    var list: std.ArrayList(Insn) = .empty;
-    errdefer list.deinit(alloc);
-
-    var off: usize = 0;
-    while (off + 4 <= code.len) : (off += 4) {
-        const w = std.mem.readInt(u32, code[off..][0..4], .little);
-        const insn = decode(w, base_addr + off) catch |e| {
-            std.debug.print("ip2pwa: unsupported instruction at 0x{x} word=0x{x:0>8} ({t})\n", .{ base_addr + off, w, e });
-            return e;
-        };
-        try list.append(alloc, insn);
-        if (insn.op == .ret) {
-            off += 4;
-            break;
-        }
-    }
-    if (list.items.len == 0) return error.EmptyFunction;
-    if (list.items[list.items.len - 1].op != .ret) return error.NoTerminator;
-
-    // Resolve targets and collect block starts.
-    var starts: std.ArrayList(usize) = .empty;
-    errdefer starts.deinit(alloc);
-    try starts.append(alloc, 0);
-
-    const insns = list.items;
-    for (insns, 0..) |insn, idx| {
-        if (!insn.isTerminator()) continue;
-        if (insn.op != .ret) {
-            const t = indexOf(insns, base_addr, insn.target) orelse return error.BranchOutOfRange;
-            try starts.append(alloc, t);
-        }
-        if (idx + 1 < insns.len) try starts.append(alloc, idx + 1);
-    }
-    std.mem.sort(usize, starts.items, {}, std.sort.asc(usize));
-    // dedupe
-    var w: usize = 0;
-    for (starts.items) |s| {
-        if (w == 0 or starts.items[w - 1] != s) {
-            starts.items[w] = s;
-            w += 1;
-        }
-    }
-    starts.shrinkRetainingCapacity(w);
-
-    return .{
-        .alloc = alloc,
-        .base = base_addr,
-        .insns = try list.toOwnedSlice(alloc),
-        .block_starts = try starts.toOwnedSlice(alloc),
-    };
-}
-
-fn indexOf(insns: []const Insn, base: u64, addr: u64) ?usize {
-    if (addr < base) return null;
-    const delta = addr - base;
-    if (delta % 4 != 0) return null;
-    const idx: usize = @intCast(delta / 4);
-    if (idx >= insns.len) return null;
-    return idx;
-}
 
 // ---------------------------------------------------------------------------
 // Reference interpreter (Camino B). Oracle for the translator.
@@ -631,12 +640,14 @@ pub const Machine = struct {
 
 pub const RunError = error{
     OutOfBounds,
+    CallStackOverflow,
     StepLimit,
     Unsupported,
     NoReturn,
 };
 
-pub const default_sp: u64 = 64 * 1024; // top of a single 64 KiB page
+pub const default_sp: u64 = 64 * 1024;
+pub const max_call_depth: usize = 256; // top of a single 64 KiB page
 
 fn loadN(m: *Machine, addr: u64, comptime n: usize) RunError![n]u8 {
     const a: usize = @intCast(addr);
@@ -706,6 +717,11 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
         if (k >= 31) break;
         m.x[k] = a;
     }
+    if (program.funcs.len == 0) return error.NoReturn;
+
+    var ret_stack: [max_call_depth]usize = undefined;
+    var depth: usize = 0;
+    m.pc = program.funcs[0].start;
 
     while (true) {
         if (m.pc >= program.insns.len) return error.NoReturn;
@@ -885,9 +901,48 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 };
                 writeReg(&m, rd, if (taken) a else alt, insn.size);
             },
+            .ldp, .stp => {
+                const base = readRegSp(&m, rn, 8);
+                var addr: u64 = undefined;
+                var writeback: u64 = 0;
+                if (insn.cond == 1) {
+                    addr = base;
+                    writeback = base +% @as(u64, @bitCast(insn.imm));
+                } else {
+                    addr = base +% @as(u64, @bitCast(insn.imm));
+                    if (insn.cond == 3) writeback = addr;
+                }
+                if (insn.op == .stp) {
+                    var buf: [8]u8 = undefined;
+                    const v1 = readReg(&m, insn.rd, insn.size);
+                    std.mem.writeInt(u64, &buf, v1, .little);
+                    try storeN(&m, addr, buf[0..insn.size]);
+                    const v2 = readReg(&m, insn.ra, insn.size);
+                    std.mem.writeInt(u64, &buf, v2, .little);
+                    try storeN(&m, addr + insn.size, buf[0..insn.size]);
+                } else {
+                    var v1: u64 = 0;
+                    var v2: u64 = 0;
+                    if (insn.size == 8) {
+                        const a1 = try loadN(&m, addr, 8);
+                        v1 = std.mem.readInt(u64, &a1, .little);
+                        const a2 = try loadN(&m, addr + 8, 8);
+                        v2 = std.mem.readInt(u64, &a2, .little);
+                    } else {
+                        const a1 = try loadN(&m, addr, 4);
+                        v1 = std.mem.readInt(u32, &a1, .little);
+                        const a2 = try loadN(&m, addr + 4, 4);
+                        v2 = std.mem.readInt(u32, &a2, .little);
+                    }
+                    writeReg(&m, insn.rd, v1, 8);
+                    writeReg(&m, insn.ra, v2, 8);
+                }
+                if (insn.cond == 1 or insn.cond == 3) {
+                    if (insn.rn == 31) m.sp = writeback else m.x[insn.rn] = writeback;
+                }
+            },
             .ldr => {
-                const base_addr = readRegSp(&m, rn, 8);
-                const addr = base_addr +% effectiveOffset(&m, insn);
+                const addr = memAddr(&m, insn);
                 const v = blk: {
                     if (insn.size == 8) {
                         const raw = try loadN(&m, addr, 8);
@@ -904,22 +959,28 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                     }
                 };
                 writeReg(&m, rd, v, 8); // zero-extended into the 64-bit register
+                memWriteback(&m, insn);
             },
             .str => {
-                const base_addr = readRegSp(&m, rn, 8);
-                const addr = base_addr +% effectiveOffset(&m, insn);
+                const addr = memAddr(&m, insn);
                 const v = readReg(&m, rd, insn.size);
                 var buf: [8]u8 = undefined;
                 std.mem.writeInt(u64, &buf, v, .little);
                 try storeN(&m, addr, buf[0..insn.size]);
+                memWriteback(&m, insn);
             },
             .b => {
-                m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                m.pc = (program.insnIndexAt(insn.target)) orelse return error.OutOfBounds;
             },
-            .bl => return error.Unsupported,
+            .bl => {
+                if (depth >= max_call_depth) return error.CallStackOverflow;
+                ret_stack[depth] = pc_next;
+                depth += 1;
+                m.pc = program.insnIndexAt(insn.target) orelse return error.OutOfBounds;
+            },
             .bcond => {
                 if (m.flags.eval(insn.cond)) {
-                    m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                    m.pc = (program.insnIndexAt(insn.target)) orelse return error.OutOfBounds;
                 }
             },
             .cbz, .cbnz => {
@@ -927,7 +988,7 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 const is_zero = v == 0;
                 const take = if (insn.op == .cbz) is_zero else !is_zero;
                 if (take) {
-                    m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                    m.pc = (program.insnIndexAt(insn.target)) orelse return error.OutOfBounds;
                 }
             },
             .tbz, .tbnz => {
@@ -935,10 +996,14 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 const bit_set = ((v >> @intCast(insn.shift)) & 1) == 1;
                 const take = if (insn.op == .tbz) !bit_set else bit_set;
                 if (take) {
-                    m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
+                    m.pc = (program.insnIndexAt(insn.target)) orelse return error.OutOfBounds;
                 }
             },
-            .ret => return m,
+            .ret => {
+                if (depth == 0) return m;
+                depth -= 1;
+                m.pc = ret_stack[depth];
+            },
         }
     }
 }
@@ -956,6 +1021,24 @@ fn extendedOperand(m: *Machine, insn: Insn) u64 {
     };
     const sh: u6 = @intCast(insn.imm);
     return e << sh;
+}
+
+/// Address used by a single load/store, honouring pre/post-index.
+fn memAddr(m: *Machine, insn: Insn) u64 {
+    const base = readRegSp(m, insn.rn, 8);
+    if (insn.reg_off) return base +% effectiveOffset(m, insn);
+    const off: u64 = @bitCast(insn.imm);
+    if (insn.cond == 1) return base; // post-index: access at base
+    return base +% off;
+}
+
+/// Write back rn for pre/post-index forms (both end at base + imm).
+fn memWriteback(m: *Machine, insn: Insn) void {
+    if (insn.reg_off or insn.cond == 0) return;
+    const base = readRegSp(m, insn.rn, 8);
+    const off: u64 = @bitCast(insn.imm);
+    const v = base +% off;
+    if (insn.rn == 31) m.sp = v else m.x[insn.rn] = v;
 }
 
 fn effectiveOffset(m: *Machine, insn: Insn) u64 {

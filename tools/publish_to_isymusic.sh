@@ -28,6 +28,9 @@ trap 'rm -rf "$tmp"' EXIT
 cp "$tmp/program.wasm" "$DEST/program.wasm"
 cp "$tmp/translate.json" "$DEST/translate.json"
 
+# El inspector que corre en la pagina: mismo Zig que el CLI, compilado a wasm.
+"$ROOT/tools/build_browser_inspector.sh" "$DEST/inspect.wasm"
+
 IPA_SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
 WASM_SHA=$(shasum -a 256 "$DEST/program.wasm" | cut -d' ' -f1)
 VERSION=$(sed -n 's/.*CFBundleShortVersionString.*//p' "$ISYWEBKIT/Info.plist" >/dev/null 2>&1; echo "0.1.0")

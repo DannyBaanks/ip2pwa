@@ -151,6 +151,32 @@ de 28810).
 IPA mostraba el símbolo ausente hasta añadir `-Xlinker -u -Xlinker _ip2pwa_probe`
 al target `App`.
 
+## Phase 3d — inspector en el navegador (2026-11-29)
+
+El inspector se compila a `wasm32-freestanding` (61 416 B) y corre en la página
+de ISyMusic. `verdict.zig` es la única fuente de veredictos: CLI y wasm no pueden
+divergir.
+
+```
+artefacto                     verdict(cli)            verdict(wasm)           imports  match
+DmProbe.ipa                   MISSING_DEPENDENCIES    MISSING_DEPENDENCIES         56  ok
+ISyWebKit-unsigned.ipa        MISSING_DEPENDENCIES    MISSING_DEPENDENCIES        677  ok
+IysCodeMovil.ipa              MISSING_DEPENDENCIES    MISSING_DEPENDENCIES       2298  ok
+BROWSER GATE PASSED
+```
+
+En Chrome headless (`--dump-dom`, `?artifact=../test.ipa` sobre `DmProbe.ipa`):
+
+```
+verdict  MISSING_DEPENDENCIES      app   Payload/DmProbe.app/DmProbe
+plat     IOS 26.0.0 · arm64        enc   no (cryptid 0)
+imp      56 importadas · 66 def.   sym   13 ObjC · 0 Swift
+out      868205                    estado analizado
+```
+
+Las dos cosas en la misma carga: analizar un `.ipa` arbitrario y ejecutar el
+módulo traducido.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

@@ -18,6 +18,7 @@ it is not evidence.
 | 3 — ARM64 → WASM | `DEMONSTRATED` for two functions, 14 input vectors, O0 and O2 |
 | 3b — image relocation | `DEMONSTRATED` (chained fixups + classic rebase), with a negative control that must diverge |
 | 3c — real app artifact | `DEMONSTRATED` on the ISyWebKit IPA: a function compiled inside the shipped app, translated and executed inside the ISyMusic PWA |
+| 3d — inspector in the browser | `DEMONSTRATED`: the same Zig inspector, compiled to wasm32, opens any `.ipa` inside ISyMusic and its verdict matches the CLI |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -78,6 +79,22 @@ embedded as wasm data), executed in Chromium inside ISyMusic at `/ipa/`:
 Limits stated on the page itself: one function, no UIKit/Objective-C/Foundation,
 and the 933 imported symbols are zeroed on purpose so any use faults instead of
 lying.
+
+## The inspector runs in the browser too
+
+`src/wasm_api.zig` exposes `ip2pwa_alloc` / `ip2pwa_inspect` over wasm linear
+memory. `src/analyze.zig` is the filesystem-free core; `src/verdict.zig` is the
+single source of truth shared with the CLI, so the page cannot disagree with
+`ip2pwa inspect`.
+
+```bash
+./tools/build_browser_inspector.sh        # 61 KB wasm32-freestanding
+./tools/browser_gate.sh <a.ipa> <b.ipa>   # CLI verdict == wasm verdict
+```
+
+Measured: `DmProbe.ipa`, `ISyWebKit-unsigned.ipa`, `IysCodeMovil.ipa` — same
+verdict, imports, ObjC/Swift counts and cryptid in both. In headless Chrome the
+page renders the report and, in the same load, `run(7,11,13) = 868205`.
 
 ## Layout
 

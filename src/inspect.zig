@@ -8,20 +8,9 @@ const types = @import("macho/types.zig");
 const extras = @import("macho/extras.zig");
 const zipmod = @import("zip.zig");
 const json = @import("json.zig");
+const verdict_mod = @import("verdict.zig");
 
-pub const Verdict = enum {
-    INSPECTED,
-    CANDIDATE,
-    UNSUPPORTED_ARCH,
-    UNSUPPORTED_PLATFORM,
-    MISSING_DEPENDENCIES,
-    ENCRYPTED_UNSUPPORTED,
-    MALFORMED_ARTIFACT,
-
-    pub fn name(self: Verdict) []const u8 {
-        return @tagName(self);
-    }
-};
+pub const Verdict = verdict_mod.Verdict;
 
 pub const FrameworkGuess = struct { prefix: []const u8, framework: []const u8 };
 
@@ -317,23 +306,14 @@ pub fn inspect(io: std.Io, alloc: std.mem.Allocator, path: []const u8) !Report {
     }.lt);
 
     // Verdict (most severe wins). Order matters and is part of the contract.
-    const verdict: Verdict = blk: {
-        if (ex.encryption) |enc| {
-            if (enc.cryptid != 0) break :blk .ENCRYPTED_UNSUPPORTED;
-        }
-        const cpu = parsed.header.cputype;
-        if (cpu != types.CPU_TYPE_ARM64) break :blk .UNSUPPORTED_ARCH;
-        if (parsed.header.filetype != types.MH_EXECUTE) break :blk .INSPECTED;
-        if (ex.build_version) |bv| {
-            if (bv.platform != @intFromEnum(extras.Platform.ios)) break :blk .UNSUPPORTED_PLATFORM;
-        } else if (ex.version_min) |vm| {
-            if (vm.cmd != extras.LC_VERSION_MIN_IPHONEOS) break :blk .UNSUPPORTED_PLATFORM;
-        } else {
-            break :blk .UNSUPPORTED_PLATFORM;
-        }
-        if (n_undef > 0) break :blk .MISSING_DEPENDENCIES;
-        break :blk .CANDIDATE;
-    };
+    const verdict = verdict_mod.classify(.{
+        .filetype = parsed.header.filetype,
+        .cputype = parsed.header.cputype,
+        .encryption = ex.encryption,
+        .build_version = ex.build_version,
+        .version_min = ex.version_min,
+        .external_imports = n_undef,
+    });
 
     return Report{
         .alloc = alloc,

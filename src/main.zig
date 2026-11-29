@@ -6,6 +6,7 @@ const extract = @import("extract.zig");
 const image_mod = @import("image.zig");
 const program_builder = @import("program_builder.zig");
 const binds_mod = @import("binds.zig");
+const swiftmeta = @import("swiftmeta.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -105,7 +106,8 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
     const roots: []const u64 = if (hasFlag(args, "--roots")) img.text_roots else &.{};
     var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
     defer bnd.deinit();
-    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd);
+    const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
+    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd, meta, img.mem);
     return .{ .program = program, .loc = loc, .image = img };
 }
 
@@ -325,6 +327,25 @@ pub fn main(init: std.process.Init) !void {
     }
 
 
+
+    if (std.mem.eql(u8, cmd, "types")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        const img = try image_mod.load(ctx.alloc, &parsed, true);
+        const list = try swiftmeta.types(ctx.alloc, &parsed, &img);
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "swift_types={d}\n", .{list.len}));
+        for (list[0..@min(list.len, 25)]) |t| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  kind={d} @0x{x}  {s}\n", .{ t.kind, t.desc_addr, t.name }));
+        }
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "closures")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
@@ -336,6 +357,7 @@ pub fn main(init: std.process.Init) !void {
         const img = try image_mod.load(ctx.alloc, &parsed, true);
         var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
         defer bnd.deinit();
+        const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
         var symcount = std.StringHashMap(usize).init(ctx.alloc);
         const st = parsed.symtab orelse {
             try ctx.stdout.writeStreamingAll(io, "no symbol table\n");
@@ -366,7 +388,7 @@ pub fn main(init: std.process.Init) !void {
             const name = nz[0..e];
             total += 1;
 
-            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd) catch |err| {
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd, meta, img.mem) catch |err| {
                 switch (err) {
                     error.CallTargetOutsideImage, error.BranchOutsideFunction => failed_outside += 1,
                     else => failed_decode += 1,
@@ -398,8 +420,8 @@ pub fn main(init: std.process.Init) !void {
         }
 
         var b: [512]u8 = undefined;
-        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} runnable={d} needs_external={d} undecodable={d}\n", .{
-            total, ok, runnable, failed_outside, failed_decode,
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} runnable={d} needs_external={d} undecodable={d} type_rewrites={d} indirect_rewrites={d}\n", .{
+            total, ok, runnable, failed_outside, failed_decode, program_builder.type_rewrites, program_builder.indirect_rewrites,
         }));
         // top symbols by number of closures that need them
         const Entry = struct { name: []const u8, n: usize };

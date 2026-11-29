@@ -69,8 +69,17 @@ are `swift_getTypeByMangledNameInContext`, `Hasher`, `swift_getSingletonMetadata
 hashing and lazy initialisation. Making them work means implementing a slice of
 libswiftCore against the relocated image — not another instruction.
 
-Next, in order: (1) `swift_getTypeByMangledNameInContext` + metadata records,
+Next, in order: (1) a **runtime** resolver for `swift_getTypeByMangledNameInContext`,
 (2) `Hasher`, (3) static initialisers (`__mod_init_func`).
+
+The registry half is done (`swiftmeta.zig`: 50 types with accessor addresses,
+matcher unit-tested). What is missing is the runtime half: emit a table
+mangled-name → accessor index in the module, implement the lookup over linear
+memory (string compare + `call_indirect`), and replace the helper rather than
+the call site.
+
+Confirmed reason the static rewrite cannot work: the call site passes the name
+to an in-image helper as a parameter, so it serves many types at once.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

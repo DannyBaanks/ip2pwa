@@ -16,6 +16,7 @@ const a64 = @import("a64.zig");
 const parser = @import("macho/parser.zig");
 const extract = @import("extract.zig");
 const binds_mod = @import("binds.zig");
+const swiftmeta = @import("swiftmeta.zig");
 
 pub const Error = error{
     NoTextSection,
@@ -28,6 +29,11 @@ pub const Error = error{
 };
 
 pub const max_functions = 768;
+/// Instrumentation: how many runtime type lookups were replaced by a real
+/// accessor in the image. Reported by `closures`.
+pub var type_rewrites: usize = 0;
+pub var indirect_rewrites: usize = 0;
+
 pub const max_insns = 200_000;
 
 pub const Stats = struct {
@@ -150,6 +156,126 @@ fn addAddressTaken(
     }
 }
 
+/// Recover the mangled-name argument of `swift_getTypeByMangledNameInContext`
+/// from the instructions that set x0 just before the call.
+fn recoverNameArg(body: []a64.Insn, i: usize) ?u64 {
+    var k = i;
+    while (k > 0) {
+        k -= 1;
+        const prev = body[k];
+        if (prev.op == .nop) continue;
+        return nameArgFrom(body, k);
+    }
+    return null;
+}
+
+fn nameArgFrom(body: []a64.Insn, i: usize) ?u64 {
+    if (i == 0) return null;
+    const prev = body[i - 1];
+    if (prev.op == .add_imm and prev.rd == 0) {
+        if (i >= 2 and body[i - 2].op == .adrp and body[i - 2].rd == prev.rn) {
+            const page = (body[i - 2].addr & ~@as(u64, 0xFFF)) +% @as(u64, @bitCast(body[i - 2].imm));
+            return page +% @as(u64, @bitCast(prev.imm));
+        }
+        return null;
+    }
+    if (prev.op == .adrp and prev.rd == 0) {
+        return (prev.addr & ~@as(u64, 0xFFF)) +% @as(u64, @bitCast(prev.imm));
+    }
+    if (prev.op == .adr and prev.rd == 0) {
+        return prev.addr +% @as(u64, @bitCast(prev.imm));
+    }
+    return null;
+}
+
+fn isTypeLookup(name: []const u8) bool {
+    return std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContext") or
+        std.mem.eql(u8, name, "___swift_instantiateConcreteTypeFromMangledName") or
+        std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContextInMetadataState");
+}
+
+fn tryTypeRewrite(
+    body: []a64.Insn,
+    i: usize,
+    meta: []const swiftmeta.Entry,
+    mem: []const u8,
+) bool {
+    const addr = recoverNameArg(body, i) orelse return false;
+    if (addr >= mem.len) return false;
+    const z = std.mem.indexOfScalar(u8, mem[@intCast(addr)..], 0) orelse return false;
+    const mangled = mem[@intCast(addr)..][0..z];
+    const accessor = swiftmeta.findAccessor(meta, mangled) orelse return false;
+    body[i].op = .bl;
+    body[i].target = accessor;
+    type_rewrites += 1;
+    return true;
+}
+
+/// Rewrite the two call shapes Swift actually emits:
+///
+///   1. `adrp Rd, got; ldr Rd, [Rd]; blr Rd` -> direct `bl <slot>`, so the
+///      symbol-resolution path (and the stub) applies. Without this, every
+///      external call goes through a GOT slot we zeroed, and traps.
+///
+///   2. `swift_getTypeByMangledNameInContext(name, len, ...)`: if the name is
+///      recoverable and the type is declared in this image, call its metadata
+///      accessor instead — a real function, not a stub.
+fn writesRd(op: a64.Op) bool {
+    return switch (op) {
+        .str, .stp, .b, .bl, .br, .blr, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret, .nop => false,
+        else => true,
+    };
+}
+
+fn resolveIndirectCalls(
+    body: []a64.Insn,
+    binds: *const binds_mod.Binds,
+    meta: []const swiftmeta.Entry,
+    mem: []const u8,
+) void {
+    var tracked: [32]?u64 = [_]?u64{null} ** 32;
+
+    for (body, 0..) |*insn, i| {
+        switch (insn.op) {
+            .adrp => {
+                tracked[insn.rd] = (insn.addr & ~@as(u64, 0xFFF)) +% @as(u64, @bitCast(insn.imm));
+            },
+            .ldr => {
+                if (!insn.reg_off) {
+                    if (tracked[insn.rn]) |base| {
+                        tracked[insn.rd] = base +% @as(u64, @bitCast(insn.imm));
+                    } else tracked[insn.rd] = null;
+                } else tracked[insn.rd] = null;
+            },
+            .blr => {
+                const slot = tracked[insn.rn] orelse continue;
+                const name = binds.got.get(slot) orelse continue;
+
+                // (2) type metadata lookup -> real accessor in the image
+                if (isTypeLookup(name) and tryTypeRewrite(body, i, meta, mem)) continue;
+
+                // (1) any other indirect external call -> direct stub call
+                insn.op = .bl;
+                insn.target = slot;
+                indirect_rewrites += 1;
+            },
+            .bl => {
+                // Direct call to a type-lookup stub: same rewrite, name comes
+                // from the adr/adrp that set x0.
+                const name = binds.lookup(insn.target) orelse continue;
+                if (isTypeLookup(name)) _ = tryTypeRewrite(body, i, meta, mem);
+            },
+            else => {
+                // Only clear registers the instruction actually writes: for
+                // stores `rd` is a source, and clearing on it killed the
+                // adrp/ldr tracking (dbg_tracked stayed at 0).
+                if (writesRd(insn.op) and insn.rd != 31) tracked[insn.rd] = null;
+                if (insn.op == .ldp and insn.ra != 31) tracked[insn.ra] = null;
+            },
+        }
+    }
+}
+
 /// Build the call closure rooted at `entry_guest`, decoding at `guest + slide`.
 pub fn build(
     alloc: std.mem.Allocator,
@@ -159,6 +285,8 @@ pub fn build(
     new_base: u64,
     extra_roots: []const u64,
     binds: ?*const binds_mod.Binds,
+    meta: []const swiftmeta.Entry,
+    mem: []const u8,
 ) !a64.Program {
     // guest address -> address inside wasm linear memory
     const slid = struct {
@@ -259,6 +387,8 @@ pub fn build(
             alloc.free(body);
             return Error.EmptyFunction;
         }
+
+        if (binds) |b| resolveIndirectCalls(body, b, meta, mem);
 
         const start = insns.items.len;
         try insns.appendSlice(alloc, body);

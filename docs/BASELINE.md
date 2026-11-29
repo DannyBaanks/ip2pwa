@@ -315,6 +315,38 @@ A Swift witness from the shipping app runs identically in both engines. It is
 not a semantic proof — there is no native reference for an app symbol — but it
 is real multi-function code with no stubs in the path.
 
+## Phase 3i — type registry (2026-11-29)
+
+`__swift5_types` in ISyWebKit gives **50 type descriptors**. Each carries the
+simple name, the kind and the address of its metadata accessor:
+
+```
+kind=16 @0x41cfc  AudioSessionController   accessor=0x100004ad0
+kind=17 @0x41d44  NSKeyValueChangeKey      accessor=0x100004af0
+kind=18 @0x41f34  NavigationCommand        accessor=0x10001ef5c
+```
+
+Names are the *simple* ones (Swift 5.9+ layout), so matching a mangled name is
+done by finding `<len><name>` followed by the kind letter (`V`/`C`/`O`).
+`findAccessor` is unit-tested, including the refusals (no accessor, missing
+length prefix, unknown type).
+
+### What it does and does not buy
+
+The rewrite (call → mangled name → accessor) is implemented for three shapes:
+`adrp/add`+`blr`, `adr x0`+`bl`, and calls to
+`___swift_instantiateConcreteTypeFromMangledName`.
+
+Measured: `type_rewrites=0`, `indirect_rewrites=0` on this binary.
+
+Why: optimized Swift does not put the name at the call site. It jumps to an
+in-image helper (`0x100014f70`: `mov x8,x0; ldr x0,[x0]; ...`) that receives the
+name as a **parameter**, so one call site serves many types. A static rewrite
+cannot pick the type; the lookup has to happen at runtime against a table.
+
+So: the registry and the accessors are real and verified; the resolution that
+uses them is the next milestone, and it is honest to say it is not done.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

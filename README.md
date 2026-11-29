@@ -23,6 +23,7 @@ it is not evidence.
 | 3f — indirect calls | `DEMONSTRATED`: `blr`/`br` via `call_indirect` with an address→table resolver; function pointers taken from relocated data with `--roots` |
 | 3g — atomics | `DEMONSTRATED` (single-threaded): `ldxr/stxr` (store always reports success), `ldar/stlr`, `clrex`, sign-extending loads |
 | 3h — symbol resolution | `DEMONSTRATED`: imports table + `__stubs` → names; unshimmed symbols become explicit trap stubs instead of an abort |
+| 3i — type registry | `DEMONSTRATED` as data: 50 Swift types with names, kinds and metadata accessor addresses extracted from `__swift5_types` |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -141,6 +142,21 @@ in `translate.json`.
 Measured on ISyWebKit: **994 translatable closures** (was 498), of which **709**
 need only identity shims, 36 hit a genuinely unknown name, 2420 still use
 instructions we do not decode.
+
+## Type metadata
+
+`ip2pwa types <ipa>` walks `__swift5_types`: each entry is a relative pointer to
+a type descriptor, which carries the name and — useful — the address of its
+**metadata accessor**, a real function in the image.
+
+ISyWebKit: 50 types (`Controller`, `ContentView`, `NavigationCommand`, ...).
+
+That accessor is what `swift_getTypeByMangledNameInContext` would hand back. The
+static rewrite (call site → name → accessor) is implemented and unit-tested, but
+fires **0 times** on this binary: optimized Swift routes the lookup through an
+in-image helper whose `x0` is a parameter, so the name is not recoverable at the
+call site. That needs a runtime resolver, not a peephole — it is the next step,
+and it is stated as such rather than papered over.
 
 ## Layout
 

@@ -609,6 +609,8 @@ pub const Func = struct {
 
 pub const AddrEntry = struct { addr: u64, idx: usize };
 
+pub const TypeSite = struct { str_addr: u64, accessor: u64 };
+
 pub const External = struct {
     name: []const u8,
     addr: u64,
@@ -643,12 +645,24 @@ pub const Program = struct {
     /// Imported symbols the closure calls. Indexed after the guest functions
     /// by the wasm emitter, which gives each one a trap stub.
     externals: []External,
+    /// Mangled-name literals that resolve to a metadata accessor in the image.
+    type_sites: []TypeSite,
 
     pub fn deinit(self: *Program) void {
         self.alloc.free(self.insns);
         self.alloc.free(self.funcs);
         self.alloc.free(self.table);
         self.alloc.free(self.externals);
+        self.alloc.free(self.type_sites);
+    }
+
+    /// Mirror of the wasm type stub: x0 holds the address of a mangled-name
+    /// literal; return the accessor that should run instead, if any.
+    pub fn typeAccessorFor(self: *const Program, name_addr: u64) ?u64 {
+        for (self.type_sites) |s| {
+            if (s.str_addr == name_addr) return s.accessor;
+        }
+        return null;
     }
 
     pub fn externalAt(self: *const Program, addr: u64) ?u32 {
@@ -665,7 +679,7 @@ pub const Program = struct {
         return null;
     }
 
-    pub fn finalize(alloc: std.mem.Allocator, insns: []Insn, funcs: []Func, externals: []External) !Program {
+    pub fn finalize(alloc: std.mem.Allocator, insns: []Insn, funcs: []Func, externals: []External, sites: []TypeSite) !Program {
         const t = try alloc.alloc(AddrEntry, insns.len);
         for (insns, 0..) |ins, i| t[i] = .{ .addr = ins.addr, .idx = i };
         std.mem.sort(AddrEntry, t, {}, struct {
@@ -673,7 +687,7 @@ pub const Program = struct {
                 return a.addr < b.addr;
             }
         }.lt);
-        return .{ .alloc = alloc, .insns = insns, .funcs = funcs, .table = t, .externals = externals };
+        return .{ .alloc = alloc, .insns = insns, .funcs = funcs, .table = t, .externals = externals, .type_sites = sites };
     }
 
     pub fn insnIndexAt(self: *const Program, addr: u64) ?usize {
@@ -753,7 +767,13 @@ pub const RunError = error{
 };
 
 pub const default_sp: u64 = 64 * 1024;
-pub const max_call_depth: usize = 256; // top of a single 64 KiB page
+pub const max_call_depth: usize = 256;
+
+pub fn isTypeLookupName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContext") or
+        std.mem.eql(u8, name, "___swift_instantiateConcreteTypeFromMangledName") or
+        std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContextInMetadataState");
+} // top of a single 64 KiB page
 
 fn loadN(m: *Machine, addr: u64, comptime n: usize) RunError![n]u8 {
     const a: usize = @intCast(addr);
@@ -1140,8 +1160,17 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                     depth += 1;
                     m.pc = t;
                 } else if (program.externalAt(insn.target)) |ei| {
-                    if (!program.externals[ei].isIdentityShader()) return error.UnresolvedSymbol;
-                    // identity shim: x0 already holds the argument
+                    const ext = program.externals[ei];
+                    if (ext.isIdentityShader()) {
+                        // x0 already holds the argument
+                    } else if (isTypeLookupName(ext.name)) {
+                        const accessor = program.typeAccessorFor(m.x[0]) orelse return error.UnresolvedSymbol;
+                        const t = program.insnIndexAt(accessor) orelse return error.OutOfBounds;
+                        if (depth >= max_call_depth) return error.CallStackOverflow;
+                        ret_stack[depth] = pc_next;
+                        depth += 1;
+                        m.pc = t;
+                    } else return error.UnresolvedSymbol;
                 } else return error.OutOfBounds;
             },
             .bcond => {

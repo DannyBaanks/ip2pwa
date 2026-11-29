@@ -60,6 +60,42 @@ pub fn findAccessor(list: []const Entry, mangled: []const u8) ?u64 {
     return null;
 }
 
+/// A mangled-name literal in the image that we can resolve to an accessor.
+pub const Site = struct { str_addr: u64, accessor: u64, name: []const u8 };
+
+/// Mangled names are string literals. Instead of matching text inside wasm,
+/// find the literals now and let the stub compare addresses: exact and cheap.
+pub fn mangledSites(
+    alloc: std.mem.Allocator,
+    parsed: *const parser.ParsedMachO,
+    img: *const image_mod.Layout,
+    entries: []const Entry,
+) ![]Site {
+    var out: std.ArrayList(Site) = .empty;
+    errdefer out.deinit(alloc);
+
+    for (parsed.segments) |seg| {
+        for (seg.sections) |sec| {
+            const nm = zstr(&sec.sectname);
+            if (!std.mem.eql(u8, nm, "__cstring") and !std.mem.eql(u8, nm, "__const")) continue;
+            const base_new = image_mod.new_base + (sec.addr - img.orig_base);
+            const bytes = parsed.raw[sec.offset..][0..@intCast(sec.size)];
+            var off: usize = 0;
+            while (off < bytes.len) {
+                const z = std.mem.indexOfScalar(u8, bytes[off..], 0) orelse break;
+                const tok = bytes[off..][0..z];
+                if (tok.len > 3 and tok[0] == '$' and tok[1] == 's') {
+                    if (findAccessor(entries, tok)) |acc| {
+                        try out.append(alloc, .{ .str_addr = base_new + off, .accessor = acc, .name = tok });
+                    }
+                }
+                off += z + 1;
+            }
+        }
+    }
+    return out.toOwnedSlice(alloc);
+}
+
 pub fn types(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, img: *const image_mod.Layout) ![]Entry {
     const sec = findSection(parsed, "__swift5_types") orelse return &.{};
     const base_new = image_mod.new_base + (sec.addr - img.orig_base);

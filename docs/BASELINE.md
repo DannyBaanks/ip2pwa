@@ -347,6 +347,33 @@ cannot pick the type; the lookup has to happen at runtime against a table.
 So: the registry and the accessors are real and verified; the resolution that
 uses them is the next milestone, and it is honest to say it is not done.
 
+## Phase 3j — runtime type resolver (2026-11-29)
+
+Built:
+
+- the external stub for the three type-lookup symbols now dispatches: it
+  compares the incoming name pointer against resolved literals and calls the
+  matching accessor with `call_indirect`;
+- the interpreter mirrors it (same table, same semantics), so both engines agree;
+- accessors referenced by the table join the closure as roots.
+
+Measured: `swift_types=50`, **`mangled_sites=0`**, `type_lookups=76`.
+
+### The negative result, precisely
+
+`__cstring` in this image contains only 7 strings starting with `$s`, and they
+are *symbol names with suffixes* (`$s13ISyWebKitCore12PageMetadataV7videoIDSSSgvM.resume.0`),
+not the bare type names the runtime looks up. The name argument reaching
+`swift_getTypeByMangledNameInContext` is dereferenced by the helper
+(`0x100014f70: ldr x0, [x0]`) and comes from `__swift5_typeref`, sometimes with
+a compression prefix (`\x9e\x81\x01` + name).
+
+Therefore address-table matching has nothing to match, and the resolver fires
+zero times for a structural reason — not because the dispatch is wrong.
+
+Next: decode the `__swift5_typeref` relative/compressed name format, then the
+same table can be keyed by *resolved* names.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

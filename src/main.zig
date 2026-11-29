@@ -107,7 +107,8 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
     var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
     defer bnd.deinit();
     const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
-    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd, meta, img.mem);
+    const sites = try swiftmeta.mangledSites(ctx.alloc, &parsed, &img, meta);
+    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd, meta, sites, img.mem);
     return .{ .program = program, .loc = loc, .image = img };
 }
 
@@ -338,8 +339,12 @@ pub fn main(init: std.process.Init) !void {
         defer parsed.deinit();
         const img = try image_mod.load(ctx.alloc, &parsed, true);
         const list = try swiftmeta.types(ctx.alloc, &parsed, &img);
+        const sites = try swiftmeta.mangledSites(ctx.alloc, &parsed, &img, list);
         var b: [512]u8 = undefined;
-        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "swift_types={d}\n", .{list.len}));
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "swift_types={d} mangled_sites={d}\n", .{ list.len, sites.len }));
+        for (sites[0..@min(sites.len, 6)]) |st| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  site @0x{x} -> accessor 0x{x}  {s}\n", .{ st.str_addr, st.accessor, st.name }));
+        }
         for (list[0..@min(list.len, 25)]) |t| {
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  kind={d} @0x{x}  {s}\n", .{ t.kind, t.desc_addr, t.name }));
         }
@@ -371,6 +376,7 @@ pub fn main(init: std.process.Init) !void {
         var total: usize = 0;
         var ok: usize = 0;
         var runnable: usize = 0;
+        var needs_type: usize = 0;
         var failed_outside: usize = 0;
         var failed_decode: usize = 0;
 
@@ -388,7 +394,7 @@ pub fn main(init: std.process.Init) !void {
             const name = nz[0..e];
             total += 1;
 
-            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd, meta, img.mem) catch |err| {
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd, meta, &.{}, img.mem) catch |err| {
                 switch (err) {
                     error.CallTargetOutsideImage, error.BranchOutsideFunction => failed_outside += 1,
                     else => failed_decode += 1,
@@ -400,6 +406,7 @@ pub fn main(init: std.process.Init) !void {
             var all_shimmed = true;
             for (prog.externals) |ext| {
                 if (!ext.isIdentityShader()) all_shimmed = false;
+                if (a64.isTypeLookupName(ext.name)) needs_type += 1;
             }
             if (all_shimmed) runnable += 1;
             for (prog.externals) |ext| {
@@ -420,8 +427,8 @@ pub fn main(init: std.process.Init) !void {
         }
 
         var b: [512]u8 = undefined;
-        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} runnable={d} needs_external={d} undecodable={d} type_rewrites={d} indirect_rewrites={d}\n", .{
-            total, ok, runnable, failed_outside, failed_decode, program_builder.type_rewrites, program_builder.indirect_rewrites,
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols={d} closures_ok={d} runnable={d} type_lookups={d} needs_external={d} undecodable={d} type_rewrites={d} indirect_rewrites={d}\n", .{
+            total, ok, runnable, needs_type, failed_outside, failed_decode, program_builder.type_rewrites, program_builder.indirect_rewrites,
         }));
         // top symbols by number of closures that need them
         const Entry = struct { name: []const u8, n: usize };

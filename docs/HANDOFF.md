@@ -73,13 +73,17 @@ Next, in order: (1) a **runtime** resolver for `swift_getTypeByMangledNameInCont
 (2) `Hasher`, (3) static initialisers (`__mod_init_func`).
 
 The registry half is done (`swiftmeta.zig`: 50 types with accessor addresses,
-matcher unit-tested). What is missing is the runtime half: emit a table
-mangled-name → accessor index in the module, implement the lookup over linear
-memory (string compare + `call_indirect`), and replace the helper rather than
-the call site.
+matcher unit-tested). The runtime half is also written: a dispatching stub plus
+the interpreter mirror.
 
-Confirmed reason the static rewrite cannot work: the call site passes the name
-to an in-image helper as a parameter, so it serves many types at once.
+It fires zero times because **the image contains no plain mangled literals** to
+key on: `mangled_sites=0`. The name argument is dereferenced by an in-image
+helper and lives in `__swift5_typeref` as a relative (sometimes compressed)
+reference — `\x9e\x81\x01` then the name.
+
+So the next unit of work is a **`__swift5_typeref` name decoder**, not more
+dispatch: read the relative reference, expand substitutions, and only then can
+the resolver key on something real. 76 closures are waiting on it.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

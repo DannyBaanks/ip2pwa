@@ -1306,6 +1306,32 @@ fn emitGuest(alloc: std.mem.Allocator, program: *const a64.Program, f: a64.Func,
     return .{ .body = try e.code.toOwnedSlice(alloc), .blocks = blocks.len };
 }
 
+fn isTypeLookupName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContext") or
+        std.mem.eql(u8, name, "___swift_instantiateConcreteTypeFromMangledName") or
+        std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContextInMetadataState");
+}
+
+/// Compare the incoming name pointer against the literals we resolved at
+/// translate time and call that type's metadata accessor. Anything else traps.
+fn emitTypeStub(e: *Emitter, program: *const a64.Program) !void {
+    for (program.type_sites) |site| {
+        const ord = program.funcAt(site.accessor) orelse continue;
+        try e.loadSlot(0);
+        try e.i64c(@bitCast(site.str_addr));
+        try e.byte(op_i64_eq);
+        try e.byte(op_if);
+        try e.byte(0x40);
+        try e.byte(op_call_indirect);
+        try e.uleb(1); // type ()->()
+        try e.uleb(0); // table 0
+        try e.byte(op_return);
+        try e.byte(op_end);
+        _ = ord;
+    }
+    try e.byte(op_unreachable);
+}
+
 pub fn emitModule(
     alloc: std.mem.Allocator,
     program: *const a64.Program,
@@ -1490,7 +1516,17 @@ pub fn emitModule(
             var b: std.ArrayList(u8) = .empty;
             defer b.deinit(alloc);
             try ulebList(&b, alloc, 0); // no locals
-            if (!ext.isIdentityShader()) try b.append(alloc, op_unreachable);
+            if (ext.isIdentityShader()) {
+                // nothing to do: the argument is already in x0
+            } else if (isTypeLookupName(ext.name)) {
+                // runtime resolver: x0 is the address of a mangled-name literal
+                var e = Emitter{ .alloc = alloc, .reg_base = reg_base };
+                defer e.deinit();
+                try emitTypeStub(&e, program);
+                try b.appendSlice(alloc, e.code.items);
+            } else {
+                try b.append(alloc, op_unreachable);
+            }
             try b.append(alloc, op_end);
             try ulebList(&sec, alloc, @intCast(b.items.len));
             try sec.appendSlice(alloc, b.items);

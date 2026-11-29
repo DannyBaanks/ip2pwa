@@ -24,6 +24,7 @@ it is not evidence.
 | 3g — atomics | `DEMONSTRATED` (single-threaded): `ldxr/stxr` (store always reports success), `ldar/stlr`, `clrex`, sign-extending loads |
 | 3h — symbol resolution | `DEMONSTRATED`: imports table + `__stubs` → names; unshimmed symbols become explicit trap stubs instead of an abort |
 | 3i — type registry | `DEMONSTRATED` as data: 50 Swift types with names, kinds and metadata accessor addresses extracted from `__swift5_types` |
+| 3j — runtime type resolver | `NOT_DEMONSTRATED`: the stub and the interpreter dispatch are built, but the image stores **no** plain mangled literals to match (0 sites) |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -157,6 +158,22 @@ fires **0 times** on this binary: optimized Swift routes the lookup through an
 in-image helper whose `x0` is a parameter, so the name is not recoverable at the
 call site. That needs a runtime resolver, not a peephole — it is the next step,
 and it is stated as such rather than papered over.
+
+## Runtime type resolver (and why it does not fire yet)
+
+The lookup is no longer a blind trap: the generated stub compares the incoming
+name pointer against a table of mangled-name literals resolved at translate
+time, calls that type's metadata accessor through the function table, and traps
+only if nothing matches. The interpreter mirrors it exactly.
+
+Measured on ISyWebKit: **`mangled_sites=0`**. The type names are not `$s…`
+strings in `__cstring`; Swift passes a pointer that the in-image helper
+dereferences (`ldr x0, [x0]`) — a relative reference into `__swift5_typeref`,
+sometimes compressed (`\x9e\x81\x01` before the name).
+
+So 76 closures need a type lookup and **none are servable yet**. Decoding that
+reference format is the next step, and it is the honest blocker rather than a
+missing branch.
 
 ## Layout
 

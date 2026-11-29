@@ -286,6 +286,7 @@ pub fn build(
     extra_roots: []const u64,
     binds: ?*const binds_mod.Binds,
     meta: []const swiftmeta.Entry,
+    sites: []const swiftmeta.Site,
     mem: []const u8,
 ) !a64.Program {
     // guest address -> address inside wasm linear memory
@@ -358,6 +359,10 @@ pub fn build(
     // so a string constant in __cstring is not mistaken for code.
     for (extra_roots) |r| {
         if (std.mem.indexOfScalar(u64, syms.items, r) != null) try queue.append(alloc, r);
+    }
+    // Accessors that the runtime type resolver may dispatch to.
+    for (sites) |s| {
+        if (std.mem.indexOfScalar(u64, syms.items, s.accessor) != null) try queue.append(alloc, s.accessor);
     }
     while (head < queue.items.len) {
         const guest_addr = queue.items[head];
@@ -442,7 +447,26 @@ pub fn build(
         try insns.toOwnedSlice(alloc),
         try funcs.toOwnedSlice(alloc),
         try externals.toOwnedSlice(alloc),
+        try typeSites(alloc, sites, new_base, orig_base),
     );
+}
+
+/// Keep only the sites whose accessor actually made it into the closure.
+fn typeSites(
+    alloc: std.mem.Allocator,
+    sites: []const swiftmeta.Site,
+    new_base: u64,
+    orig_base: u64,
+) ![]a64.TypeSite {
+    var out: std.ArrayList(a64.TypeSite) = .empty;
+    errdefer out.deinit(alloc);
+    for (sites) |s| {
+        try out.append(alloc, .{
+            .str_addr = s.str_addr,
+            .accessor = new_base + (s.accessor - orig_base),
+        });
+    }
+    return out.toOwnedSlice(alloc);
 }
 
 pub fn stats(program: *const a64.Program) Stats {

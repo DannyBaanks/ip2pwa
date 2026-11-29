@@ -31,6 +31,25 @@ fn readNlist(raw: []const u8, off: usize) types.Nlist64 {
     };
 }
 
+/// Locate the section containing `addr` and return its bytes from that point.
+pub fn findAddress(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, addr: u64) !Location {
+    for (parsed.segments) |seg| {
+        for (seg.sections) |sec| {
+            if (addr < sec.addr) continue;
+            if (addr >= sec.addr + sec.size) continue;
+            const delta = addr - sec.addr;
+            const file_off = @as(usize, sec.offset) + @as(usize, @intCast(delta));
+            const total: usize = @intCast(sec.size - delta);
+            if (file_off + total > parsed.raw.len) return Error.OutOfBounds;
+            const label = try std.fmt.allocPrint(alloc, "{s}.{s}", .{
+                zstr(&sec.segname), zstr(&sec.sectname),
+            });
+            return .{ .name = "", .vaddr = addr, .section = label, .code = parsed.raw[file_off .. file_off + total] };
+        }
+    }
+    return Error.SymbolNotInSection;
+}
+
 pub fn findFunction(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, name: []const u8) !Location {
     const st = parsed.symtab orelse return Error.SymbolNotFound;
     const raw = parsed.raw;

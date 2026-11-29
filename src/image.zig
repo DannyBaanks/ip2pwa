@@ -35,6 +35,7 @@ pub const Layout = struct {
     segments: []Seg,
     chained_fixups: usize,
     classic_rebases: usize,
+    bounds_zeroed: usize,
     ptr_format: u16,
     addr_overflow: bool,
 
@@ -139,6 +140,7 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
 
     var chained: usize = 0;
     var classic: usize = 0;
+    var bounds: usize = 0;
     var fmt: u16 = 0;
 
     // 3a. chained fixups
@@ -183,7 +185,16 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
                     const raw = readU64(mem, a);
                     const next: u64 = (raw >> 51) & 0xFFF;
                     const bind: u1 = @intCast((raw >> 63) & 1);
-                    if (bind == 1) return LoadError.BoundPointerUnsupported;
+                    if (bind == 1) {
+                        // Imported symbol (bind). Not resolvable yet: zero it so any
+                        // use faults loudly instead of reading a plausible garbage
+                        // pointer. Counted, never hidden.
+                        std.mem.writeInt(u64, mem[a..][0..8], 0, .little);
+                        bounds += 1;
+                        if (next == 0) break;
+                        off_in_image += next * 4;
+                        continue;
+                    }
 
                     const target: u64 = raw & 0xFFFF_FFFFF; // bits 0..35
                     const high8: u64 = (raw >> 36) & 0xFF;
@@ -228,6 +239,7 @@ pub fn load(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, relocat
         .segments = segs[0..nseg],
         .chained_fixups = chained,
         .classic_rebases = classic,
+        .bounds_zeroed = bounds,
         .ptr_format = fmt,
         .addr_overflow = overflow,
     };

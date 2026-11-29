@@ -49,6 +49,7 @@ pub const Op = enum {
     ldr,
     str,
     b,
+    bl,
     bcond,
     cbz,
     cbnz,
@@ -80,7 +81,7 @@ pub const Insn = struct {
 
     pub fn isTerminator(self: Insn) bool {
         return switch (self.op) {
-            .b, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => true,
+            .b, .bl, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret => true,
             else => false,
         };
     }
@@ -169,7 +170,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     // ---- Unconditional branch immediate  B / BL
     if (mask(w, 0x7C000000, 0x14000000)) {
         const imm26: u32 = w & 0x03FFFFFF;
-        i.op = .b;
+        i.op = if (bit(w, 31) == 1) .bl else .b;
         i.target = @bitCast(@as(i64, @bitCast(addr)) +% (signExtend(imm26, 26) * 4));
         return i;
     }
@@ -350,7 +351,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
             },
             2 => {
                 i.op = .movz;
-                i.imm = @intCast(imm16 << @intCast(hw * 16));
+                i.imm = @bitCast(imm16 << @intCast(hw * 16));
             },
             3 => {
                 i.op = .movk;
@@ -915,6 +916,7 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
             .b => {
                 m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;
             },
+            .bl => return error.Unsupported,
             .bcond => {
                 if (m.flags.eval(insn.cond)) {
                     m.pc = indexOf(program.insns, program.base, insn.target) orelse return error.OutOfBounds;

@@ -5,6 +5,7 @@ const wasm = @import("wasm.zig");
 const extract = @import("extract.zig");
 const image_mod = @import("image.zig");
 const parser = @import("macho/parser.zig");
+const types = @import("macho/types.zig");
 const json = @import("json.zig");
 
 const usage =
@@ -39,6 +40,34 @@ fn parseArgs(raw: []const u8, alloc: std.mem.Allocator) ![]u64 {
     return list.toOwnedSlice(alloc);
 }
 
+
+fn zstr16(buf: *const [16]u8) []const u8 {
+    const end = std.mem.indexOfScalar(u8, buf, 0) orelse 16;
+    return buf[0..end];
+}
+
+/// Accept a bare Mach-O, an .app directory or an .ipa.
+fn loadThinFromAny(ctx: Ctx, path: []const u8) ![]const u8 {
+    if (std.Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.alloc, .limited(512 * 1024 * 1024))) |bytes| {
+        if (parser.extractThinSlice(bytes)) |thin| {
+            if (thin.len >= 4) {
+                const m = std.mem.readInt(u32, thin[0..4], .little);
+                if (m == types.MH_MAGIC_64 or m == types.MH_MAGIC or
+                    m == types.MH_CIGAM_64 or m == types.MH_CIGAM) return thin;
+            }
+        } else |_| {}
+    } else |_| {}
+    const rep = inspect.inspect(ctx.io, ctx.alloc, path) catch return error.NotReadable;
+    return parser.extractThinSlice(rep.macho_bytes) catch return error.NotReadable;
+}
+
+const LeafInfo = struct {
+    name: []const u8,
+    vaddr: u64,
+    insns: usize,
+    bytes: usize,
+    calls: usize,
+};
 fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
     for (args) |a| {
         if (std.mem.eql(u8, a, name)) return true;
@@ -47,15 +76,27 @@ fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
 }
 
 fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const [:0]const u8) !struct { program: a64.Program, loc: extract.Location, image: image_mod.Layout } {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, macho_path, ctx.alloc, .limited(512 * 1024 * 1024));
-    const thin = parser.extractThinSlice(bytes) catch return error.NotAMachO;
+    const thin = try loadThinFromAny(ctx, macho_path);
     var parsed = try parser.parseInspect(ctx.alloc, thin);
     defer parsed.deinit();
 
-    const loc = try extract.findFunction(ctx.alloc, &parsed, sym);
+    var loc = try extract.findFunction(ctx.alloc, &parsed, sym);
     // Relocate first: `adrp` is PC-relative, so the code must be decoded at its
     // new address for globals to resolve inside wasm memory.
     const img = try image_mod.load(ctx.alloc, &parsed, !hasFlag(args, "--no-relocate"));
+
+    // Follow tail-call thunks (`b target`) at the entry. The linker emits these
+    // for @_cdecl shims, __stubs and __objc_stubs.
+    var hops: usize = 0;
+    while (hops < 4 and loc.code.len >= 4) : (hops += 1) {
+        const w = std.mem.readInt(u32, loc.code[0..4], .little);
+        const insn = a64.decode(w, loc.vaddr) catch break;
+        if (insn.op != .b) break;
+        if (insn.target < img.orig_base) break;
+        const next = extract.findAddress(ctx.alloc, &parsed, insn.target) catch break;
+        loc = next;
+    }
+
     const new_addr = image_mod.new_base + (loc.vaddr - img.orig_base);
     const program = try a64.decodeFunction(ctx.alloc, loc.code, new_addr);
     return .{ .program = program, .loc = loc, .image = img };
@@ -144,13 +185,144 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+
+    if (std.mem.eql(u8, cmd, "leaves")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        const st = parsed.symtab orelse {
+            try ctx.stdout.writeStreamingAll(io, "no symbol table\n");
+            return;
+        };
+
+        var text_addr: u64 = 0;
+        var text_size: u64 = 0;
+        var text_off: usize = 0;
+        var found = false;
+        for (parsed.segments) |seg| {
+            for (seg.sections) |sec| {
+                if (!std.mem.eql(u8, zstr16(&sec.sectname), "__text")) continue;
+                text_addr = sec.addr;
+                text_size = sec.size;
+                text_off = sec.offset;
+                found = true;
+                break;
+            }
+            if (found) break;
+        }
+        if (!found) {
+            try ctx.stdout.writeStreamingAll(io, "no __TEXT,__text\n");
+            return;
+        }
+
+        const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+        if (strtab_end > thin.len) {
+            try ctx.stdout.writeStreamingAll(io, "bad symtab\n");
+            return;
+        }
+        const strtab = thin[st.stroff..strtab_end];
+
+        var total: usize = 0;
+        var cand: usize = 0;
+        var printed: usize = 0;
+        var best: ?LeafInfo = null;
+        var best_calls: ?LeafInfo = null;
+
+        var i: usize = 0;
+        while (i < st.nsyms) : (i += 1) {
+            const off = @as(usize, st.symoff) + i * 16;
+            if (off + 16 > thin.len) break;
+            const n_strx = std.mem.readInt(u32, thin[off..][0..4], .little);
+            const n_type = thin[off + 4];
+            const n_value = std.mem.readInt(u64, thin[off + 8..][0..8], .little);
+            if ((n_type & 0x0e) != 0x0e) continue; // N_SECT only
+            if (n_value < text_addr or n_value >= text_addr + text_size) continue;
+            if (n_strx >= strtab.len) continue;
+            const name_zz = strtab[n_strx..];
+            const name_end = std.mem.indexOfScalar(u8, name_zz, 0) orelse name_zz.len;
+            const name = name_zz[0..name_end];
+            total += 1;
+
+            const rel: usize = @intCast(n_value - text_addr);
+            const base_off = text_off + rel;
+            if (base_off + 4 > thin.len) continue;
+
+            // pass 1: decode until the first ret
+            var insns: [512]a64.Insn = undefined;
+            var n: usize = 0;
+            var ok = true;
+            var calls: usize = 0;
+            var pos = base_off;
+            while (n < insns.len and pos + 4 <= thin.len) {
+                const w = std.mem.readInt(u32, thin[pos..][0..4], .little);
+                const insn = a64.decode(w, n_value + n * 4) catch {
+                    ok = false;
+                    break;
+                };
+                if (insn.op == .bl) calls += 1;
+                insns[n] = insn;
+                n += 1;
+                pos += 4;
+                if (insn.op == .ret) break;
+                if (insn.op == .bl) {
+                    // tail call: not a leaf
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok or n == 0 or insns[n - 1].op != .ret) continue;
+
+            // pass 2: every branch target must land inside the function
+            const end_addr = n_value + n * 4;
+            var internal = true;
+            for (insns[0..n]) |insn| {
+                if (!insn.isTerminator() or insn.op == .ret) continue;
+                if (insn.target < n_value or insn.target >= end_addr) {
+                    internal = false;
+                    break;
+                }
+            }
+            const info = LeafInfo{
+                .name = name,
+                .vaddr = n_value,
+                .insns = n,
+                .bytes = n * 4,
+                .calls = calls,
+            };
+            if (internal and calls == 0) {
+                cand += 1;
+                if (best == null or info.bytes > best.?.bytes) best = info;
+                if (printed < 40) {
+                    printed += 1;
+                    var b: [256]u8 = undefined;
+                    try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  LEAF {s} @0x{x} insns={d}\n", .{ name, n_value, n }));
+                }
+            } else if (internal and calls > 0) {
+                if (best_calls == null or info.bytes > best_calls.?.bytes) best_calls = info;
+            }
+        }
+
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "symbols_in_text={d} leaves={d}\n", .{ total, cand }));
+        if (best) |x| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "largest_leaf={s} @0x{x} insns={d}\n", .{ x.name, x.vaddr, x.insns }));
+        }
+        if (best_calls) |x| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "largest_internal_with_calls={s} @0x{x} insns={d} calls={d}\n", .{ x.name, x.vaddr, x.insns, x.calls }));
+        }
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "image")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
             return;
         }
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, args[2], arena, .limited(512 * 1024 * 1024));
-        const thin = parser.extractThinSlice(bytes) catch return error.NotAMachO;
+        const thin = try loadThinFromAny(ctx, args[2]);
         var parsed = try parser.parseInspect(arena, thin);
         defer parsed.deinit();
         const img = try image_mod.load(arena, &parsed, !hasFlag(args, "--no-relocate"));
@@ -218,6 +390,8 @@ pub fn main(init: std.process.Init) !void {
         try o.kvInt("chained_fixups", lp.image.chained_fixups);
         try o.raw(",\n");
         try o.kvInt("classic_rebases", lp.image.classic_rebases);
+        try o.raw(",\n");
+        try o.kvInt("bounds_zeroed", lp.image.bounds_zeroed);
         try o.raw(",\n");
         try o.kvInt("memory_pages", lp.image.pages());
         try o.raw(",\n");

@@ -913,7 +913,7 @@ const Emitter = struct {
                 }
                 try self.brTo(self.exit_depth);
             },
-            .b, .bcond, .cbz, .cbnz, .tbz, .tbnz => return error.Unsupported, // handled by block emitter
+            .b, .bl, .bcond, .cbz, .cbnz, .tbz, .tbnz => return error.Unsupported, // handled by block emitter
         }
     }
 };
@@ -929,6 +929,7 @@ fn emitTerminator(e: *Emitter, program: *const a64.Program, idx: usize, block_en
     const insn = program.insns[idx];
     switch (insn.op) {
         .ret => try e.brTo(e.exit_depth),
+        .bl => return error.Unsupported,
         .b => {
             const t_idx = program.indexOfAddr(insn.target) orelse return error.Unsupported;
             const t = try blockOf(program, t_idx);

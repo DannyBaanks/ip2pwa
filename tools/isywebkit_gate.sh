@@ -54,6 +54,23 @@ for v in "${VECTORS[@]}"; do
   printf '%-24s %13s %13s %13s  %s\n' "$v" "$n" "$i" "$w" "$st"
 done
 
+# ---- segundo sondeo (prueba diferencial independiente) ----------------------
+echo
+echo "== ip2pwa_fold =="
+if [[ ! -x "$C/build/ref_fold" || "$SRC" -nt "$C/build/ref_fold" ]]; then
+  swiftc -O "$SRC" "$ROOT/corpus/003_isywebkit_probe/foldref/main.swift" -o "$C/build/ref_fold" || fail "swiftc fold ref"
+fi
+"$TOOL" translate "$IPA" --sym ip2pwa_fold --out "$OUT/fold" || fail "translate fold"
+printf '%-24s %13s %13s %13s\n' "input" "native-swift" "interp" "wasm"
+for v in "7 11" "0 0" "-5 3" "1000003 6"; do
+  set -- $v
+  n=$("$C/build/ref_fold" "$1" "$2") || fail "native fold $v"
+  i=$("$TOOL" interp "$IPA" --sym ip2pwa_fold --args "$1,$2" | sed -n 's/.*result=\([-0-9]*\).*/\1/p')
+  w=$(node "$ROOT/tools/run_wasm.mjs" "$OUT/fold/program.wasm" "$1" "$2" 0 2>&1)
+  st="ok"; [[ "$n" == "$i" && "$n" == "$w" ]] || { st="MISMATCH"; rc=1; }
+  printf '%-24s %13s %13s %13s  %s\n' "$v" "$n" "$i" "$w" "$st"
+done
+
 echo
 if [[ $rc -eq 0 ]]; then
   echo "GATE PASSED: native(Swift) == interp(app binary) == wasm(app binary) on ${#VECTORS[@]} vectors"

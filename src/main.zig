@@ -113,7 +113,10 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
     defer bnd.deinit();
     const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
     const sites = try swiftmeta.relativeNameSites(ctx.alloc, &parsed, &img, meta);
-    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, &bnd, meta, sites, img.mem);
+    // Experimental y opt-in: la identidad para el singleton está FALSADA por
+    // ejecución (ver docs/PROPOSAL-FOREIGN-METADATA.md §10).
+    const allow_singleton = hasFlag(args, "--singleton-identity") and !swiftmeta.hasTypeMetadataRecords(&parsed);
+    const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, allow_singleton, &bnd, meta, sites, img.mem);
     return .{ .program = program, .loc = loc, .image = img };
 }
 
@@ -465,6 +468,7 @@ pub fn main(init: std.process.Init) !void {
         var n_runnable: usize = 0;
         var n_invocable: usize = 0;
         var n_verified: usize = 0;
+        const allow_singleton = hasFlag(args, "--singleton-identity") and !swiftmeta.hasTypeMetadataRecords(&parsed);
         var modcount = std.StringHashMap(usize).init(ctx.alloc);
         var modtypes = std.StringHashMap(*std.ArrayList([]const u8)).init(ctx.alloc);
 
@@ -482,7 +486,7 @@ pub fn main(init: std.process.Init) !void {
             const symbol = nz[0..name_end];
             n_discovered += 1;
 
-            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd, meta, sites, img.mem) catch continue;
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, allow_singleton, &bnd, meta, sites, img.mem) catch continue;
             defer prog.deinit();
             n_translated += 1;
 
@@ -746,6 +750,7 @@ pub fn main(init: std.process.Init) !void {
         var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
         defer bnd.deinit();
         const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
+        const allow_singleton = hasFlag(args, "--singleton-identity") and !swiftmeta.hasTypeMetadataRecords(&parsed);
         var symcount = std.StringHashMap(usize).init(ctx.alloc);
         var modcount = std.StringHashMap(usize).init(ctx.alloc);
         const st = parsed.symtab orelse {
@@ -778,7 +783,7 @@ pub fn main(init: std.process.Init) !void {
             const name = nz[0..e];
             total += 1;
 
-            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd, meta, &.{}, img.mem) catch |err| {
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, allow_singleton, &bnd, meta, &.{}, img.mem) catch |err| {
                 switch (err) {
                     error.CallTargetOutsideImage, error.BranchOutsideFunction => failed_outside += 1,
                     else => failed_decode += 1,

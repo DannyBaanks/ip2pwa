@@ -98,6 +98,10 @@ Execution catalog is live (2026-11-30): `ip2pwa catalog` emits one entry per
 closure and the PWA at `/ipa/catalog/` explores, inspects and runs the two
 entries with a declared ABI. Evidence: `docs/EVIDENCE-CATALOG.md`.
 
+Foreign-metadata experiment 1 (singleton identity) **falsified by execution** —
+see `docs/PROPOSAL-FOREIGN-METADATA.md` §10. The cheap path does not exist; those
+33 need real metadata production.
+
 Next: decide the policy per module — ship its metadata with the artifact, or
 refuse the translation with that list. The list already exists, so this is a
 product decision, not a research one.

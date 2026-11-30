@@ -629,21 +629,13 @@ pub const External = struct {
     name: []const u8,
     addr: u64,
     calls: usize,
+    /// Decided at build time: this symbol is satisfied by an identity shim.
+    identity: bool = false,
 
     /// Symbols whose behaviour, under a runtime that never frees, is "do
     /// nothing and leave x0 alone". Assumed, not proven.
     pub fn isIdentityShader(self: External) bool {
-        const names = [_][]const u8{
-            "_swift_retain",         "_swift_release",
-            "_swift_bridgeObjectRetain", "_swift_bridgeObjectRelease",
-            "_swift_deallocObject",  "_objc_retain",
-            "_objc_release",         "_swift_tryPin",
-            "_swift_unknownObjectRetain", "_swift_unknownObjectRelease",
-        };
-        for (names) |n| {
-            if (std.mem.eql(u8, self.name, n)) return true;
-        }
-        return false;
+        return self.identity;
     }
 };
 

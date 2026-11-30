@@ -211,6 +211,13 @@ pub fn relativeNameSites(
     return out.toOwnedSlice(alloc);
 }
 
+/// Premisa del experimento de metadata: sin registros de completado, la
+/// inicialización diferida no tiene nada que hacer.
+pub fn hasTypeMetadataRecords(parsed: *const parser.ParsedMachO) bool {
+    return findSection(parsed, "__swift5_type_metadata") != null and
+        findSection(parsed, "__swift5_type_metadata").?.size > 0;
+}
+
 pub fn types(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, img: *const image_mod.Layout) ![]Entry {
     const sec = findSection(parsed, "__swift5_types") orelse return &.{};
     const base_new = image_mod.new_base + (sec.addr - img.orig_base);

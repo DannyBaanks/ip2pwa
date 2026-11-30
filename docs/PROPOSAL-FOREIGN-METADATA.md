@@ -178,3 +178,60 @@ Aunque el experimento salga bien:
 Un turno de trabajo: shim condicionado, regeneración del catálogo, doble camino de
 metadata para los 50 tipos, gates y reporte. Si la premisa falla, se sabe en la
 primera media hora y se para.
+
+---
+
+## 10. Ejecutado (2026-11-30) — premisa FALSADA
+
+### Lo que se hizo
+
+1. La premisa se comprobó en código: `swiftmeta.hasTypeMetadataRecords()` sobre
+   el artefacto. Resultado: **no hay `__swift5_type_metadata`**. Cierto.
+2. `_swift_getSingletonMetadata` se marcó como identidad condicionada
+   (`program_builder.identityFor`) y se regeneró el catálogo.
+
+### Lo que midió
+
+```
+sin shim:  728 linkable   catálogo 6686c726…
+con shim:  761 linkable   catálogo 7d205d46…
+```
+
+Diferencia de conjuntos: **+33 exactas**, 0 perdidas, y las 33 tenían
+`_swift_getSingletonMetadata` como único bloqueo previo. El criterio de conteo
+se cumplió al carácter.
+
+### Por qué se rechaza igualmente
+
+Al ejecutar la primera del lote
+(`_$s9ISyWebKit0B9ContainerV0bD5StateVWOc`) el intérprete revienta:
+
+```
+100004aa4: mov x0, #0x0
+100004aa8: bl  ...StateVMa          ; accessor con x0 = 0
+100004ab0: ldur x8, [x0, #-8]       ; metadata->kind  <- x0 era 0
+```
+
+El accessor pasa `x0 = 0` y el shim devuelve ese mismo 0. La función desreferencia
+el resultado, así que **la identidad no puede ser correcta**: hace falta
+*calcular* la metadata, no limitarse a devolver el argumento.
+
+Esto activa el criterio de fallo del §4: se revierte.
+
+### Estado tras revertir
+
+- El shim queda **opt-in**: `--singleton-identity` (y sólo si el artefacto no
+  declara registros de completado).
+- Catálogo por defecto: **728 linkable, sha `6686c726…`** — byte-idéntico al de
+  antes del experimento, lo que además confirma que el catálogo es determinista.
+- Clasificación del resultado: **DIVERGENT**.
+
+### Qué enseña
+
+El camino barato no existe. Para desbloquear esas 33 hay que **producir metadata
+real** (registros de metadata / bounds del descriptor), no sustituir la llamada
+por un no-op. Queda descartado con evidencia y no se vuelve a intentar por esa
+vía.
+
+Siguiente candidato sigue siendo `getTypeByMangledNameInContext` (18), que ya
+tiene el despacho construido y sólo le falta el decodificador de `__swift5_typeref`.

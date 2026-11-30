@@ -220,6 +220,22 @@ fn tryTypeRewrite(
 ///   2. `swift_getTypeByMangledNameInContext(name, len, ...)`: if the name is
 ///      recoverable and the type is declared in this image, call its metadata
 ///      accessor instead — a real function, not a stub.
+/// Symbols satisfied by "do nothing, x0 already holds the answer".
+/// `_swift_getSingletonMetadata` only qualifies when the image has no metadata
+/// completion records: with records, completing them is real work.
+pub fn identityFor(name: []const u8, allow_singleton: bool) bool {
+    const always = [_][]const u8{
+        "_swift_retain",              "_swift_release",
+        "_swift_bridgeObjectRetain",  "_swift_bridgeObjectRelease",
+        "_swift_deallocObject",       "_objc_retain",
+        "_objc_release",              "_swift_tryPin",
+        "_swift_unknownObjectRetain", "_swift_unknownObjectRelease",
+    };
+    for (always) |n| if (std.mem.eql(u8, name, n)) return true;
+    if (allow_singleton and std.mem.eql(u8, name, "_swift_getSingletonMetadata")) return true;
+    return false;
+}
+
 fn writesRd(op: a64.Op) bool {
     return switch (op) {
         .str, .stp, .b, .bl, .br, .blr, .bcond, .cbz, .cbnz, .tbz, .tbnz, .ret, .nop => false,
@@ -284,6 +300,7 @@ pub fn build(
     orig_base: u64,
     new_base: u64,
     extra_roots: []const u64,
+    allow_singleton_identity: bool,
     binds: ?*const binds_mod.Binds,
     meta: []const swiftmeta.Entry,
     sites: []const swiftmeta.Site,
@@ -435,7 +452,12 @@ pub fn build(
                         break;
                     }
                 }
-                if (!found) try externals.append(alloc, .{ .name = n, .addr = target, .calls = 1 });
+                if (!found) try externals.append(alloc, .{
+                    .name = n,
+                    .addr = target,
+                    .calls = 1,
+                    .identity = identityFor(n, allow_singleton_identity),
+                });
                 continue;
             }
             return Error.CallTargetOutsideImage;

@@ -52,20 +52,33 @@ Rama `exp/abi-recovery` de `ip2pwa`. Baseline `1ba3dc5`.
    manglado completo de una referencia vive en `__swift5_typeref` como flujo de
    bytes, pero los strings de reflexión pueden contener referencias también. No
    se ha medido esa segunda sección.
-5. **Productor**: el ABI se tomó de `main`; el artefacto se construyó con Swift
+5. **`descriptor.Name` no es fiable en este artefacto** (98/98 nombres planos).
+   Cualquier ruta que derive el nombre manglado del descriptor producirá basura
+   plausible; hay que usar la tabla de símbolos (`$s…Mn`). Ver
+   `docs/TYPEREF-01-REPORT.md` §7.
+6. **Productor**: el ABI se tomó de `main`; el artefacto se construyó con Swift
    6.4.2 local. Las estructuras citadas son estables desde Swift 5.x, pero la
    coincidencia exacta de versión es INFERRED, no demostrada.
 
 ## Próximo experimento falsable
 
-Hipótesis: *el flujo de `__swift5_typeref` se puede convertir en nombres
-manglados completos sustituyendo cada referencia por el nombre del descriptor al
-que apunta.*
+El que propuse en el informe original —"el `Name` del descriptor permite
+reconstruir el nombre manglado"— **fue ejecutado y FALSIFICADO en su primer
+paso**: 98/98 descriptores devuelven nombres planos (`ContentView`,
+`ErrorBanner`) donde `TypeMetadata.rst:371` exige nombre manglado. Ver
+`docs/TYPEREF-01-REPORT.md` §7. La prueba que separa "el productor los emite
+así" de "el enlazador los reescribe" es compilar un `.o` mínimo con el mismo
+toolchain; hoy está **bloqueada** por `error: no such module 'SwiftShims'`
+(falta el juego de flags de xtool).
 
-Falsación: tomar las 98 referencias directas, resolver su descriptor, leer su
-`Name` (offset relativo a un string manglado en `__TEXT`) y comprobar que el
-nombre resultante **demanglea** con una implementación independiente. Si menos
-del 99 % demanglea, la hipótesis cae y el formato sigue incompleto.
+Hipótesis vigente y falsable, sin depender de ese compilador:
 
-Esto es el paso previo real para desbloquear `swift_getTypeByMangledNameInContext`;
-no se declara desbloqueado.
+> El registro de tipos puede indexarse por el símbolo `$s…Mn` de la tabla de
+> símbolos y no por `descriptor.Name`.
+
+Falsación: reconstruir el mismo conjunto de tipos por ambas vías sobre este
+artefacto y comprobar que la vía `$s…Mn` cubre al menos todos los tipos que la
+vía `Name` cubre, sin colisiones, y que sus nombres demanglean con
+`swift-demangle` (oráculo independiente ya disponible). Si la cobertura por
+símbolo es menor, la hipótesis cae.
+

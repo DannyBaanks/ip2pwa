@@ -923,6 +923,92 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    if (std.mem.eql(u8, cmd, "typeref-names")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        var img = try image_mod.load(ctx.alloc, &parsed, true);
+        defer img.deinit();
+
+        var sec_addr: u64 = 0;
+        var sec_off: usize = 0;
+        var sec_size: u64 = 0;
+        var found = false;
+        for (parsed.segments) |seg| for (seg.sections) |sec| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&sec.sectname, 0), "__swift5_typeref")) {
+                sec_addr = sec.addr;
+                sec_off = sec.offset;
+                sec_size = sec.size;
+                found = true;
+            }
+        };
+        if (!found) {
+            try ctx.stdout.writeStreamingAll(io, "sin __swift5_typeref\n");
+            return;
+        }
+        const base = image_mod.new_base + (sec_addr - img.orig_base);
+        const bytes = parsed.raw[sec_off..][0..@intCast(sec_size)];
+        var rep = try typeref.scan(ctx.alloc, bytes, base, 8);
+        defer typeref.deinit(ctx.alloc, &rep);
+
+        var line: [700]u8 = undefined;
+        var ok_n: usize = 0;
+        var symref_n: usize = 0;
+        var bad_n: usize = 0;
+        for (rep.refs) |r| {
+            if (r.kind != .relative_direct) continue;
+            const d = r.target;
+            if (d + 12 > img.mem.len) {
+                bad_n += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "BAD 0x{x}\n", .{d}));
+                continue;
+            }
+            const rel = std.mem.readInt(i32, img.mem[@intCast(d + 8)..][0..4], .little);
+            const na_v: u64 = @bitCast(@as(i64, @bitCast(d + 8)) +% @as(i64, rel));
+            if (na_v >= img.mem.len) {
+                bad_n += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "BAD 0x{x}\n", .{d}));
+                continue;
+            }
+            var k: usize = @intCast(na_v);
+            var nbuf: [200]u8 = undefined;
+            var blen: usize = 0;
+            var symref = false;
+            while (k < img.mem.len and blen < 200) {
+                const c = img.mem[k];
+                if (c == 0) break;
+                if (c >= 0x01 and c <= 0x1F) {
+                    symref = true;
+                    k += if (c <= 0x17) @as(usize, 5) else @as(usize, 9);
+                    continue;
+                }
+                nbuf[blen] = c;
+                blen += 1;
+                k += 1;
+            }
+            if (symref) {
+                symref_n += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "SYMREF 0x{x}\n", .{d}));
+                continue;
+            }
+            ok_n += 1;
+            var hx: [400]u8 = undefined;
+            var hl: usize = 0;
+            for (nbuf[0..blen]) |by| {
+                const s2 = std.fmt.bufPrint(hx[hl..], "{x:0>2}", .{by}) catch break;
+                hl += s2.len;
+            }
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "OK 0x{x} {s}\n", .{ d, hx[0..hl] }));
+        }
+        try ctx.stdout.writeStreamingAll(io, "---\n");
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "conteo: ok={d} symref={d} bad={d}\n", .{ ok_n, symref_n, bad_n }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "typeref-scan")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);

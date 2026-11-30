@@ -116,3 +116,81 @@ zig build test                              # 9 fixtures
 ./zig-out/bin/ip2pwa typeref-scan <ipa>     # medición
 ./zig-out/bin/ip2pwa abi01 <ipa>            # ABI-01
 ```
+
+## 7. Resultado del siguiente experimento: FALSIFICADO en su primer paso
+
+Hipótesis que propuse: *"cada referencia directa apunta a un descriptor cuyo
+`Name` es un nombre manglado; sustituyéndolo se reconstruye el nombre completo
+y se demanglea."*
+
+Comando: `ip2pwa typeref-names <ipa>` (98 referencias directas, `Name` en
+`descriptor+8`, puntero relativo con signo de 32 bits, cadena hasta NUL).
+
+### Los destinos son descriptores, confirmado por símbolos
+
+```
+0x100041c70  _$s9ISyWebKit11ContentViewVMn
+0x100041c44  _$sSo19NSKeyValueChangeKeyaMn
+```
+
+`sufijo Mn` = descriptor de tipo nominal. El destino es el correcto.
+
+### Lo que devuelve el campo `Name`: nombres PLANOS, no manglados
+
+```
+extraidos=98  manglados=0  planos=98  otros=0
+muestra: NSKeyValueChangeKey, ContentView, ErrorBanner, ToolbarView,
+         DiagnosticsView, ErrorBanner
+```
+
+Y no es un fallo de lectura: el volcado crudo (bytes del fichero, sin
+relocaciones) da `name_rel=-10076` desde `0x100041c78` → `0x10003f51c`, en
+`__TEXT,__const`, y ahí está `b"ContentView\x00"`.
+
+### Contraste con las fuentes y con la propia sección
+
+- `docs/sources/TypeMetadata.rst:371-372`: *"The mangled **name** is referenced
+  as a null-terminated C string at **offset 1**"*. El ABI exige nombre
+  manglado.
+- Pero `__swift5_typeref` del mismo binario **sí** contiene nombres manglados:
+  `So8NSStringC`, `$ss21_ObjectiveCBridgeableP`, `$s7SwiftUI4ViewP`
+  (6 cadenas empiezan por `$s` de 289 cadenas ASCII ≥6).
+- El nombre manglado `$s9ISyWebKit11ContentViewV` existe en el fichero una sola
+  vez, en `0x10008ef7f`, que no cae en ninguna sección: es la **tabla de
+  símbolos** (`__LINKEDIT`), no dato.
+
+Asimetría: typeref manglado, descriptores planos, en el mismo artefacto.
+
+### Veredicto
+
+**FALSIFICADO**: la hipótesis falla en el paso 1 (0/98 nombres demangleables).
+No se construyó ningún nombre y no se declara desbloqueo alguno.
+
+Causas candidatas, **NOT_ADJUDICATED**:
+
+1. el productor (xtool + Swift 6.4.2) emite nombres planos en el descriptor;
+2. el enlazador reescribe o deduplica esos punteros relativos.
+
+### Prueba que las separa (bloqueada, con error exacto)
+
+Compilar un fichero mínimo a objeto con el mismo toolchain e inspeccionar el
+`Name` del descriptor:
+
+```
+swiftc -target arm64-apple-ios16.0 -sdk <iPhoneOS.sdk> \
+       -emit-object -parse-as-library -module-name Probe ...
+error: no such module 'SwiftShims'
+```
+
+Probado con `-sdk`, con `-resource-dir <SDK>/usr/lib/swift` y con
+`-Xcc -I<SDK>/usr/lib/swift/shims`: el mismo error. Falta el juego de flags con
+el que xtool resuelve el módulo `SwiftShims`; no se adivina más.
+
+### Consecuencia accionable (sin esperar a adjudicarlo)
+
+Si `Name` no es fiable, el registro de tipos **no** puede indexarse por
+`descriptor.Name`. Debe indexarse por el **símbolo** `$s…Mn` de la tabla de
+símbolos, que sí es la forma manglada canónica. Esto afecta a
+`relativeNameSites` / `typeAccessorFor` en `src/swiftmeta.zig`: hoy derivan el
+nombre del descriptor y con este artefacto producirían basura plausible, que es
+peor que un fallo.

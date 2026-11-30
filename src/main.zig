@@ -9,6 +9,7 @@ const binds_mod = @import("binds.zig");
 const swiftmeta = @import("swiftmeta.zig");
 const swiftdep = @import("swiftdep.zig");
 const contracts = @import("contracts.zig");
+const typeref = @import("typeref.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -747,6 +748,278 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+
+    if (std.mem.eql(u8, cmd, "abi01")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        var img = try image_mod.load(ctx.alloc, &parsed, true);
+        defer img.deinit();
+        var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
+        defer bnd.deinit();
+
+        const mapped = struct {
+            fn f(l: *const image_mod.Layout, vm: u64) bool {
+                if (vm < l.orig_base) return false;
+                const nw = image_mod.new_base + (vm - l.orig_base);
+                for (l.segments) |sg| {
+                    if (nw >= sg.new_addr and nw < sg.new_addr + sg.vmsize) return true;
+                }
+                return false;
+            }
+        }.f;
+
+        var b: [640]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "abi01 sobre {s}\n", .{args[2]}));
+
+        var stub_new: u64 = 0;
+        var sit = bnd.stubs.iterator();
+        while (sit.next()) |e| {
+            if (std.mem.indexOf(u8, e.value_ptr.*, "swift_getSingletonMetadata") != null) {
+                stub_new = e.key_ptr.*;
+                break;
+            }
+        }
+        if (stub_new == 0) {
+            try ctx.stdout.writeStreamingAll(io, "FAIL [1]: no hay stub de _swift_getSingletonMetadata\n");
+            return;
+        }
+        const stub_vm: u64 = img.orig_base + (stub_new - image_mod.new_base);
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  [1] stub 0x{x} (vm 0x{x})  PASS\n", .{ stub_new, stub_vm }));
+
+        var text_vm: u64 = 0;
+        var text_off: usize = 0;
+        var text_len: usize = 0;
+        for (parsed.segments) |seg| for (seg.sections) |sec| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&sec.sectname, 0), "__text")) {
+                text_vm = sec.addr;
+                text_off = sec.offset;
+                text_len = @intCast(sec.size);
+            }
+        };
+        if (text_len == 0) {
+            try ctx.stdout.writeStreamingAll(io, "FAIL: sin __text\n");
+            return;
+        }
+        const raw = parsed.raw[text_off..][0..text_len];
+        const nwords = text_len / 4;
+        const word = struct {
+            fn get(r: []const u8, i: usize) u32 {
+                return std.mem.readInt(u32, r[i * 4 ..][0..4], .little);
+            }
+        }.get;
+        const blTarget = struct {
+            fn f(r: []const u8, base: u64, i: usize) u64 {
+                const w0 = std.mem.readInt(u32, r[i * 4 ..][0..4], .little);
+                var so: i64 = @intCast(w0 & 0x03FFFFFF);
+                if ((so & 0x02000000) != 0) so -= 0x04000000;
+                so <<= 2;
+                const pc = base + @as(u64, @intCast(i)) * 4;
+                return @bitCast(@as(i64, @bitCast(pc)) + so);
+            }
+        }.f;
+
+        const NOP: u32 = 0xD503201F;
+        var calls: usize = 0;
+        var ok_x0: usize = 0;
+        var ok_x1: usize = 0;
+        var ok_fast: usize = 0;
+        var i: usize = 2;
+        while (i < nwords) : (i += 1) {
+            const w0 = word(raw, i);
+            if ((w0 & 0xFC000000) != 0x94000000) continue;
+            if (blTarget(raw, text_vm, i) != stub_vm) continue;
+            calls += 1;
+            const pc_vm = text_vm + @as(u64, @intCast(i)) * 4;
+
+            var j: usize = i;
+            var steps: usize = 0;
+            var have_x0 = false;
+            var have_x1 = false;
+            var x0_from_reg = false;
+            var x1_adr: u64 = 0;
+            var x1_kind: u8 = 0;
+            while (j > 0 and steps < 6) {
+                j -= 1;
+                steps += 1;
+                const wv = word(raw, j);
+                if (wv == NOP) continue;
+                const mov_reg = (wv & 0xFFE0FFE0) == 0xAA0003E0 and (wv & 0x1F) == 0; // mov x0,xN
+                const movz_x0 = (wv & 0xFF800000) == 0xD2800000 and (wv & 0x1F) == 0;
+                const adr_x1 = (wv & 0x9F00001F) == 0x10000001;
+                const mov_x1 = (wv & 0xFFE0FFE0) == 0xAA0003E0 and (wv & 0x1F) == 1;
+                if (!have_x0 and (mov_reg or movz_x0)) {
+                    have_x0 = true;
+                    x0_from_reg = mov_reg;
+                }
+                if (!have_x1 and (adr_x1 or mov_x1)) {
+                    have_x1 = true;
+                    if (adr_x1) {
+                        x1_kind = 1;
+                        var imm: i64 = @intCast(((wv >> 5) & 0x7FFFF) << 2 | ((wv >> 29) & 0x3));
+                        if ((imm & 0x100000) != 0) imm -= 0x200000;
+                        const pcj = text_vm + @as(u64, @intCast(j)) * 4;
+                        x1_adr = @bitCast(@as(i64, @bitCast(pcj)) + imm);
+                    } else x1_kind = 2;
+                }
+                if (have_x0 and have_x1) break;
+            }
+            const x0_ok = have_x0 and x0_from_reg;
+            const x1_ok = have_x1 and (x1_kind == 2 or (x1_kind == 1 and mapped(&img, x1_adr)));
+            if (x0_ok) ok_x0 += 1;
+            if (x1_ok) ok_x1 += 1;
+
+            var fast = false;
+            var k: usize = i;
+            var back: usize = 0;
+            while (k > 1 and back < 40) : (back += 1) {
+                k -= 1;
+                if ((word(raw, k) & 0xFFE0FFFF) == 0xD2800001 and word(raw, k + 1) == 0xD65F03C0) {
+                    fast = true;
+                    break;
+                }
+            }
+            if (fast) ok_fast += 1;
+
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+                "  [2] bl 0x{x}: x0<-reg [{s}] | x1={s} [{s}] | fastpath [{s}]\n",
+                .{ pc_vm, if (x0_ok) "PASS" else "FAIL", if (x1_kind == 1) "adr" else if (x1_kind == 2) "reg" else "?", if (x1_ok) "PASS" else "FAIL", if (fast) "PASS" else "--" }));
+        }
+        // [4] VWT en metadata-1: primer uso del retorno x0 tras una llamada.
+        var vwt: usize = 0;
+        var vsample: [96]u8 = undefined;
+        var vlen: usize = 0;
+        i = 0;
+        while (i + 1 < nwords) : (i += 1) {
+            const w0 = word(raw, i);
+            if ((w0 & 0xFC000000) != 0x94000000) continue;
+            var k: usize = 1;
+            while (k <= 3 and i + k < nwords) : (k += 1) {
+                const wv = word(raw, i + k);
+                if ((wv & 0xFFE00C00) == 0xF8400000 and ((wv >> 12) & 0x1FF) == 0x1F8 and ((wv >> 5) & 0x1F) == 0) {
+                    vwt += 1;
+                    if (vlen == 0) {
+                        const pcv = text_vm + @as(u64, @intCast(i + k)) * 4;
+                        const tgt = blTarget(raw, text_vm, i);
+                        const s2 = std.fmt.bufPrint(&vsample, "0x{x}: ldur x{d},[x0,#-8] (VWT) tras bl 0x{x}", .{ pcv, wv & 0x1F, tgt }) catch "";
+                        vlen = s2.len;
+                    }
+                    break;
+                }
+            }
+        }
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            "  [4] VWT=metadata-1 tras llamada: {d} sitios [{s}]  ej: {s}\n",
+            .{ vwt, if (vwt > 0) "PASS" else "FAIL", vsample[0..vlen] }));
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            "  resumen: calls={d} x0_from_reg={d} x1_descriptor={d} fastpath={d} vwt={d}\n",
+            .{ calls, ok_x0, ok_x1, ok_fast, vwt }));
+        const all_ok = calls > 0 and ok_x0 == calls and ok_x1 == calls and ok_fast > 0 and vwt > 0;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  -> {s}\n", .{if (all_ok) "ABI-01 PASS" else "ABI-01 FAIL"}));
+        return;
+    }
+
+    if (std.mem.eql(u8, cmd, "typeref-scan")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        const img = try image_mod.load(ctx.alloc, &parsed, true);
+
+        // localizar __swift5_typeref
+        var sec_addr: u64 = 0;
+        var sec_off: usize = 0;
+        var sec_size: u64 = 0;
+        var found = false;
+        for (parsed.segments) |seg| for (seg.sections) |sec| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&sec.sectname, 0), "__swift5_typeref")) {
+                sec_addr = sec.addr; sec_off = sec.offset; sec_size = sec.size; found = true;
+            }
+        };
+        if (!found) {
+            try ctx.stdout.writeStreamingAll(io, "sin __swift5_typeref\n");
+            return;
+        }
+        const base = image_mod.new_base + (sec_addr - img.orig_base);
+        const bytes = parsed.raw[sec_off..][0..@intCast(sec_size)];
+        var rep = try typeref.scan(ctx.alloc, bytes, base, 8);
+        defer typeref.deinit(ctx.alloc, &rep);
+
+        // resolución: criterio explícito, independiente del resultado
+        var direct_ok: usize = 0;
+        var direct_bad: usize = 0;
+        var indirect_ok: usize = 0;
+        var indirect_bad: usize = 0;
+        var other: usize = 0;
+        var abs_ok: usize = 0;
+        for (rep.refs) |r| {
+            const mapped = blk: {
+                for (img.segments) |sg| {
+                    if (r.target >= sg.new_addr and r.target < sg.new_addr + sg.vmsize) break :blk true;
+                }
+                break :blk false;
+            };
+            switch (r.kind) {
+                .relative_direct => {
+                    // un descriptor de contexto: dentro de __TEXT y con kind plausible
+                    var descriptor = false;
+                    if (mapped and r.target + 4 <= img.mem.len) {
+                        const flags = std.mem.readInt(u32, img.mem[@intCast(r.target)..][0..4], .little);
+                        const k = flags & 0x1F;
+                        descriptor = k <= 0x12;
+                    }
+                    if (descriptor) direct_ok += 1 else direct_bad += 1;
+                },
+                .relative_indirect => {
+                    // el destino contiene un puntero relativo de 4 bytes al descriptor
+                    var ok2 = false;
+                    if (mapped and r.target + 4 <= img.mem.len) {
+                        const rel2 = std.mem.readInt(i32, img.mem[@intCast(r.target)..][0..4], .little);
+                        const t2: u64 = @bitCast(@as(i64, @bitCast(r.target)) +% rel2);
+                        for (img.segments) |sg| {
+                            if (t2 >= sg.new_addr and t2 < sg.new_addr + sg.vmsize) ok2 = true;
+                        }
+                    }
+                    if (ok2) indirect_ok += 1 else indirect_bad += 1;
+                },
+                .relative_other => other += 1,
+                .absolute => {
+                    if (mapped) abs_ok += 1 else other += 1;
+                },
+            }
+        }
+
+        var b: [1024]u8 = undefined;
+        const total = rep.refs.len;
+        const ok = direct_ok + indirect_ok + abs_ok;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            \\__swift5_typeref: {d} bytes en 0x{x}
+            \\  scanner: refs={d} (directas={d} indirectas={d} otras={d} absolutas={d}) terminadores={d} truncado={s} texto={d}B
+            \\  resolucion: ok={d} (directas={d} indirectas={d} absolutas={d}) fallidas={d} otros_kinds={d}
+            \\  -> {d}/{d} = {d}.{d}%
+            \\
+        , .{
+            sec_size, base, total,
+            rep.count(.relative_direct), rep.count(.relative_indirect), rep.count(.relative_other), rep.count(.absolute),
+            rep.terminators,
+            if (rep.truncated != null) "SI" else "no",
+            rep.plain_bytes,
+            ok, direct_ok, indirect_ok, abs_ok, direct_bad + indirect_bad,
+            other,
+            ok, total,
+            if (total > 0) (ok * 100) / total else 0,
+            if (total > 0) ((ok * 1000) / total) % 10 else 0,
+        }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "typeref")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
@@ -1060,4 +1333,5 @@ test {
     _ = @import("a64.zig");
     _ = @import("wasm.zig");
     _ = @import("extract.zig");
+    _ = @import("typeref.zig");
 }

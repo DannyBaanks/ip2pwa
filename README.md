@@ -26,6 +26,7 @@ it is not evidence.
 | 3i — type registry | `DEMONSTRATED` as data: 50 Swift types with names, kinds and metadata accessor addresses extracted from `__swift5_types` |
 | 3j — runtime type resolver | `NOT_DEMONSTRATED`: the stub and the interpreter dispatch are built, but the image stores **no** plain mangled literals to match (0 sites) |
 | 3k — mangled-name decoding | `NOT_DEMONSTRATED`: three keying rules tried against `__swift5_typeref`/`__const`/`__cstring`, all zero; the blocker is foreign type accessors, not the name format |
+| 3l — foreign-module report | `DEMONSTRATED`: `ip2pwa needs` turns "unresolved symbol" into "needs Foundation.URL" |
 | 4-8 | not started |
 
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
@@ -191,6 +192,28 @@ And the runtime trace on a real closure settles it: the first unresolved symbol
 is `_$s10Foundation3URLVMa` — a *foreign* type's metadata accessor. The type
 lookup is never even reached. **The blocker is not the name format; it is that
 the registry only knows the 50 types declared in this image.**
+
+## Asking why a function cannot run
+
+```bash
+ip2pwa needs ISyWebKit.ipa --sym '_$s13ISyWebKitCore13TrackMetadataVwcp'
+```
+```
+  functions=2 instructions=118 externals=4
+  necesita metadata de tipos extranjeros:
+    Foundation.URL
+  necesita simbolo: _memcpy
+  necesita simbolo: _swift_getTypeByMangledNameInContext
+  => NOT_RUNNABLE: faltan dependencias
+```
+
+and the one that does run reports `externals=0 => RUNNABLE`.
+
+`swiftdep.zig` classifies a symbol by its mangled shape: `_$s10Foundation3URLVMa`
+is module `Foundation`, type `URL`, suffix `Ma` (metadata accessor). That is what
+turns a wall into a list.
+
+Across the whole binary: **33 closures need Combine, 28 SwiftUI, 14 Foundation**.
 
 ## Layout
 

@@ -413,6 +413,46 @@ asks for `Foundation.URL` and `SwiftUI` types first.
 **Next step is a foreign-module strategy** (ship metadata for the modules a
 closure names, or fail with the exact list), not more demangling.
 
+## Phase 3l — foreign-module report (2026-11-29)
+
+`swiftdep.zig` classifies an external symbol by its mangled shape:
+
+```
+_$s10Foundation3URLVMa -> module=Foundation type=URL kind=type_accessor
+_memcpy                -> kind=c_symbol
+_$s13ISyWebKitCore12PageMetadataV7videoIDSSSgvM -> module=ISyWebKitCore kind=swift_other
+```
+
+Unit-tested, including the negative cases.
+
+`ip2pwa needs <ipa> --sym <name>` prints what a closure is missing:
+
+```
+_$s13ISyWebKitCore13TrackMetadataVwcp
+  functions=2 instructions=118 externals=4
+  necesita metadata de tipos extranjeros:
+    Foundation.URL
+  necesita simbolo: _memcpy
+  necesita simbolo: _swift_getTypeByMangledNameInContext
+  identidad(shims)=1
+  => NOT_RUNNABLE: faltan dependencias
+```
+
+and for a clean one: `externals=0 => RUNNABLE con los shims identidad`.
+
+`translate.json` now also carries `foreign_modules` and `foreign_types`.
+
+### Across the whole binary
+
+```
+33 closures  Combine
+28 closures  SwiftUI
+14 closures  Foundation
+```
+
+So the answer to "how do I translate more?" is concrete: ship metadata for those
+modules (or refuse with this list). No more guessing about name formats.
+
 ## First blocker for anything bigger
 
 iOS executables map `__TEXT` at `0x100000000`. wasm32 addresses at most 4 GiB,

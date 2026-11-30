@@ -7,6 +7,7 @@ const image_mod = @import("image.zig");
 const program_builder = @import("program_builder.zig");
 const binds_mod = @import("binds.zig");
 const swiftmeta = @import("swiftmeta.zig");
+const swiftdep = @import("swiftdep.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -18,6 +19,9 @@ const usage =
     \\  ip2pwa decode  <macho> --sym <name>
     \\  ip2pwa interp  <macho> --sym <name> --args a,b,c
     \\  ip2pwa translate <macho> --sym <name> [--args a,b,c] [--out <dir>] [--roots]
+    \\  ip2pwa needs   <macho> --sym <name>     ¿qué le falta a esta función?
+    \\  ip2pwa closures <macho>                 clausuras traducibles de un binario
+    \\  ip2pwa types  <macho>                   tipos Swift declarados
     \\  ip2pwa version
     \\
     \\Phase 0 inspects an artifact without executing it. Verdicts describe
@@ -352,6 +356,56 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+
+    if (std.mem.eql(u8, cmd, "needs")) {
+        const pair = try requirePathAndSym(ctx, args);
+        var lp = try loadProgram(ctx, pair.path, pair.sym, args);
+        defer lp.program.deinit();
+        const st = program_builder.stats(&lp.program);
+
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "{s}\n  functions={d} instructions={d} externals={d}\n", .{
+            pair.sym, st.functions, st.instructions, lp.program.externals.len,
+        }));
+
+        var identity: usize = 0;
+        var foreign_types = std.StringHashMap(usize).init(arena);
+        var others: std.ArrayList([]const u8) = .empty;
+        for (lp.program.externals) |e| {
+            if (e.isIdentityShader()) {
+                identity += 1;
+                continue;
+            }
+            const dep = swiftdep.classify(e.name);
+            if (dep.kind == .type_accessor) {
+                const key = try std.fmt.allocPrint(arena, "{s}.{s}", .{ dep.module, dep.type_name });
+                const gop = try foreign_types.getOrPut(key);
+                if (!gop.found_existing) gop.value_ptr.* = 0;
+                gop.value_ptr.* += 1;
+            } else {
+                try others.append(arena, e.name);
+            }
+        }
+
+        if (foreign_types.count() > 0) {
+            try ctx.stdout.writeStreamingAll(io, "  necesita metadata de tipos extranjeros:\n");
+            var it = foreign_types.iterator();
+            while (it.next()) |kv| {
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "    {s}\n", .{kv.key_ptr.*}));
+            }
+        }
+        for (others.items) |n| {
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  necesita simbolo: {s}\n", .{n}));
+        }
+
+        const verdict: []const u8 = if (others.items.len > 0 or foreign_types.count() > 0)
+            "NOT_RUNNABLE: faltan dependencias"
+        else
+            "RUNNABLE con los shims identidad";
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  identidad(shims)={d}\n  => {s}\n", .{ identity, verdict }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "closures")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
@@ -365,6 +419,7 @@ pub fn main(init: std.process.Init) !void {
         defer bnd.deinit();
         const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
         var symcount = std.StringHashMap(usize).init(ctx.alloc);
+        var modcount = std.StringHashMap(usize).init(ctx.alloc);
         const st = parsed.symtab orelse {
             try ctx.stdout.writeStreamingAll(io, "no symbol table\n");
             return;
@@ -414,6 +469,12 @@ pub fn main(init: std.process.Init) !void {
                 const gop = symcount.getOrPut(ext.name) catch continue;
                 if (!gop.found_existing) gop.value_ptr.* = 0;
                 gop.value_ptr.* += 1;
+                const dep = swiftdep.classify(ext.name);
+                if (dep.module.len > 0) {
+                    const mg = modcount.getOrPut(dep.module) catch continue;
+                    if (!mg.found_existing) mg.value_ptr.* = 0;
+                    mg.value_ptr.* += 1;
+                }
             }
             const s2 = program_builder.stats(&prog);
             var slot: usize = nbest;
@@ -442,6 +503,22 @@ pub fn main(init: std.process.Init) !void {
                 return std.mem.lessThan(u8, x.name, y.name);
             }
         }.lt);
+        try ctx.stdout.writeStreamingAll(io, "foreign modules by closures needing them:\n");
+        {
+            const MEntry = struct { name: []const u8, n: usize };
+            var mlist = std.ArrayList(MEntry).empty;
+            var mit = modcount.iterator();
+            while (mit.next()) |kv| try mlist.append(ctx.alloc, .{ .name = kv.key_ptr.*, .n = kv.value_ptr.* });
+            std.mem.sort(MEntry, mlist.items, {}, struct {
+                fn lt(_: void, x: MEntry, y: MEntry) bool {
+                    if (x.n != y.n) return x.n > y.n;
+                    return std.mem.lessThan(u8, x.name, y.name);
+                }
+            }.lt);
+            for (mlist.items[0..@min(mlist.items.len, 10)]) |e| {
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  {d:>4} closures  {s}\n", .{ e.n, e.name }));
+            }
+        }
         try ctx.stdout.writeStreamingAll(io, "top symbols:\n");
         for (list.items[0..@min(list.items.len, 12)]) |e| {
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  {d:>4} closures  {s}\n", .{ e.n, e.name }));
@@ -534,6 +611,43 @@ pub fn main(init: std.process.Init) !void {
         try o.kvInt("memory_pages", lp.image.pages());
         try o.raw(",\n");
         try o.kvInt("stack_top", lp.image.stack_top);
+        try o.raw(",\n");
+        try o.key("foreign_modules");
+        try o.raw("[");
+        {
+            var seen = std.StringHashMap(void).init(arena);
+            var firstm = true;
+            for (lp.program.externals) |e| {
+                const d = swiftdep.classify(e.name);
+                if (d.module.len == 0) continue;
+                if (seen.contains(d.module)) continue;
+                try seen.put(d.module, {});
+                if (!firstm) try o.raw(", ");
+                firstm = false;
+                try o.str(d.module);
+            }
+        }
+        try o.raw("]");
+        try o.raw(",\n");
+        try o.key("foreign_types");
+        try o.raw("[");
+        {
+            var firstt = true;
+            for (lp.program.externals) |e| {
+                const d = swiftdep.classify(e.name);
+                if (d.kind != .type_accessor) continue;
+                if (!firstt) try o.raw(", ");
+                firstt = false;
+                try o.raw("{\"module\": ");
+                try o.str(d.module);
+                try o.raw(", \"type\": ");
+                try o.str(d.type_name);
+                try o.raw(", \"symbol\": ");
+                try o.str(e.name);
+                try o.raw("}");
+            }
+        }
+        try o.raw("]");
         try o.raw(",\n");
         try o.key("externals");
         try o.raw("[");

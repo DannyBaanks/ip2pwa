@@ -86,10 +86,17 @@ at zero sites). The decisive trace shows why: the first unresolved symbol in a
 real closure is `_$s10Foundation3URLVMa`, a **foreign** type accessor, so the
 lookup never runs.
 
-**Do not spend more time on the mangled-name format.** The next unit of work is
-a foreign-module metadata strategy: for each closure, emit the exact list of
-foreign types it needs (`translate.json` already lists the symbols), and decide
-per module whether to ship its metadata or refuse with that list.
+**Do not spend more time on the mangled-name format.**
+
+The foreign-module strategy is in: `swiftdep.zig` classifies symbols by mangled
+shape and `ip2pwa needs` prints exactly what a closure lacks (`Foundation.URL`,
+`_memcpy`, ...). `translate.json` carries `foreign_modules` / `foreign_types`.
+
+Measured across ISyWebKit: 33 closures need Combine, 28 SwiftUI, 14 Foundation.
+
+Next: decide the policy per module — ship its metadata with the artifact, or
+refuse the translation with that list. The list already exists, so this is a
+product decision, not a research one.
 
 ### 3. `IP2PWA-003` Objective-C dispatch
 

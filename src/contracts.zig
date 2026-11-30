@@ -13,7 +13,12 @@ pub const Status = enum { supported, undetermined };
 pub const Contract = struct {
     symbol: []const u8,
     params: []const []const u8,
+    /// Registro de retorno cuando el ABI devuelve un solo valor.
     ret: []const u8,
+    /// Registros de retorno en orden (x0, x1, ...) cuando el ABI devuelve mas
+    /// de uno. Vacio = usar `ret`. El backend solo escribe varios registros si
+    /// el contrato los declara aqui: no se adivina por el nombre manglado.
+    rets: []const []const u8 = &.{},
     /// Cómo se obtuvo la firma y con qué se contrasta.
     evidence: []const u8,
 };
@@ -24,6 +29,13 @@ pub const known = [_]Contract{
         .params = &.{ "i64", "i64", "i64" },
         .ret = "i64",
         .evidence = "swiftc -O of the same source on Linux; 6 vectors agree with interp and wasm",
+    },
+    .{
+        .symbol = "ip2pwa_pair",
+        .params = &.{"i64"},
+        .ret = "i64",
+        .rets = &.{ "i64", "i64" },
+        .evidence = "corpus/007_two_reg_return: AAPCS64 devuelve {i64,i64} en x0/x1; la referencia nativa x86_64 (RAX:RDX) coincide en 6 vectores",
     },
     .{
         .symbol = "ip2pwa_fold",

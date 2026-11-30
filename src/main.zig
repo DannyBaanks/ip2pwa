@@ -212,6 +212,15 @@ pub fn main(init: std.process.Init) !void {
         var b: [256]u8 = undefined;
         const line = try std.fmt.bufPrint(&b, "interp result={d} steps={d}\n", .{ @as(i64, @bitCast(m.x[0])), m.steps });
         try ctx.stdout.writeStreamingAll(io, line);
+        if (hasFlag(args, "--regs")) {
+            var b2: [256]u8 = undefined;
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b2, "regs x0={d} x1={d} x2={d} x3={d}\n", .{
+                @as(i64, @bitCast(m.x[0])),
+                @as(i64, @bitCast(m.x[1])),
+                @as(i64, @bitCast(m.x[2])),
+                @as(i64, @bitCast(m.x[3])),
+            }));
+        }
         return;
     }
 

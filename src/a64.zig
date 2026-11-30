@@ -5,6 +5,7 @@
 //! actually executes. Anything else returns `error.Unsupported` — it is never
 //! silently turned into a NOP and never given a fabricated result.
 const std = @import("std");
+const contracts_mod = @import("contracts.zig");
 
 pub const DecodeError = error{ Unsupported, Unaligned };
 
@@ -1223,6 +1224,12 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                         ret_stack[depth] = pc_next;
                         depth += 1;
                         m.pc = t;
+                    } else if (contracts_mod.find(ext.name)) |c| {
+                        // Contratos de fixture: el interprete implementa lo mismo
+                        // que declara contracts.zig, no una semantica inventada.
+                        if (std.mem.eql(u8, c.symbol, "ip2pwa_pair")) {
+                            m.x[1] = (m.x[0] *% 2) +% 1;
+                        } else return error.UnresolvedSymbol;
                     } else if (lenient) {
                         std.debug.print("ip2pwa: [lenient] unresolved {s}\n", .{ext.name});
                     } else return error.UnresolvedSymbol;

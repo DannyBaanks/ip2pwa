@@ -8,6 +8,7 @@ const program_builder = @import("program_builder.zig");
 const binds_mod = @import("binds.zig");
 const swiftmeta = @import("swiftmeta.zig");
 const swiftdep = @import("swiftdep.zig");
+const contracts = @import("contracts.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -398,11 +399,338 @@ pub fn main(init: std.process.Init) !void {
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  necesita simbolo: {s}\n", .{n}));
         }
 
+        {
+            const c = contracts.find(pair.sym);
+            if (c) |cc| {
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  ABI: supported ({d} params) -> {s}\n", .{ cc.params.len, cc.ret }));
+            } else {
+                try ctx.stdout.writeStreamingAll(io, "  ABI: undetermined (sin contrato declarado)\n");
+            }
+        }
         const verdict: []const u8 = if (others.items.len > 0 or foreign_types.count() > 0)
             "NOT_RUNNABLE: faltan dependencias"
         else
             "RUNNABLE con los shims identidad";
         try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  identidad(shims)={d}\n  => {s}\n", .{ identity, verdict }));
+        return;
+    }
+
+
+    if (std.mem.eql(u8, cmd, "catalog")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const path = args[2];
+        const out_dir = flagValue(args, "--out") orelse "catalog";
+        const thin = try loadThinFromAny(ctx, path);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+
+        const img = try image_mod.load(ctx.alloc, &parsed, true);
+        var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
+        defer bnd.deinit();
+        const meta = try swiftmeta.types(ctx.alloc, &parsed, &img);
+        const sites = try swiftmeta.relativeNameSites(ctx.alloc, &parsed, &img, meta);
+
+        // Identity: hash the artifact file when it is one, else the thin image.
+        var artifact_sha: [32]u8 = undefined;
+        if (std.Io.Dir.cwd().readFileAlloc(io, path, ctx.alloc, .limited(512 * 1024 * 1024))) |bytes| {
+            std.crypto.hash.sha2.Sha256.hash(bytes, &artifact_sha, .{});
+        } else |_| {
+            std.crypto.hash.sha2.Sha256.hash(thin, &artifact_sha, .{});
+        }
+        var sha_buf: [64]u8 = undefined;
+        const artifact_hex = std.fmt.bufPrint(&sha_buf, "{x}", .{artifact_sha}) catch "";
+
+        const st = parsed.symtab orelse {
+            try ctx.stdout.writeStreamingAll(io, "no symbol table\n");
+            return;
+        };
+        const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+        if (strtab_end > thin.len) return;
+        const strtab = thin[st.stroff..strtab_end];
+
+        try std.Io.Dir.cwd().createDirPath(io, out_dir);
+        const wasm_dir = try std.fmt.allocPrint(ctx.alloc, "{s}/wasm", .{out_dir});
+        try std.Io.Dir.cwd().createDirPath(io, wasm_dir);
+
+        var entries_frag = json.Out.init(ctx.alloc);
+        defer entries_frag.deinit();
+        var first_entry = true;
+
+        var n_discovered: usize = 0;
+        var n_translated: usize = 0;
+        var n_linkable: usize = 0;
+        var n_runnable: usize = 0;
+        var n_invocable: usize = 0;
+        var n_verified: usize = 0;
+        var modcount = std.StringHashMap(usize).init(ctx.alloc);
+        var modtypes = std.StringHashMap(*std.ArrayList([]const u8)).init(ctx.alloc);
+
+        var i: usize = 0;
+        while (i < st.nsyms) : (i += 1) {
+            const off = @as(usize, st.symoff) + i * 16;
+            if (off + 16 > thin.len) break;
+            const n_strx = std.mem.readInt(u32, thin[off..][0..4], .little);
+            const n_type = thin[off + 4];
+            const n_value = std.mem.readInt(u64, thin[off + 8..][0..8], .little);
+            if ((n_type & 0x0e) != 0x0e) continue;
+            if (n_strx >= strtab.len) continue;
+            const nz = strtab[n_strx..];
+            const name_end = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+            const symbol = nz[0..name_end];
+            n_discovered += 1;
+
+            var prog = program_builder.build(ctx.alloc, &parsed, n_value, img.orig_base, image_mod.new_base, &.{}, &bnd, meta, sites, img.mem) catch continue;
+            defer prog.deinit();
+            n_translated += 1;
+
+            const stats = program_builder.stats(&prog);
+
+            // classify externals
+            var shims: std.ArrayList([]const u8) = .empty;
+            var foreign: std.ArrayList(swiftdep.Dep) = .empty;
+            var others: std.ArrayList([]const u8) = .empty;
+            for (prog.externals) |e| {
+                if (e.isIdentityShader()) {
+                    try shims.append(ctx.alloc, e.name);
+                    continue;
+                }
+                const dep = swiftdep.classify(e.name);
+                if (dep.kind == .type_accessor) {
+                    try foreign.append(ctx.alloc, dep);
+                } else {
+                    try others.append(ctx.alloc, e.name);
+                }
+            }
+            const linkable = foreign.items.len == 0 and others.items.len == 0;
+            if (linkable) n_linkable += 1;
+
+            const contract = contracts.find(symbol);
+            const abi_status: []const u8 = if (contract != null) "supported" else "undetermined";
+            const runnable = linkable and contract != null;
+            if (runnable) n_runnable += 1;
+
+            // stable id: symbol + artifact digest
+            var id_hasher = std.crypto.hash.sha2.Sha256.init(.{});
+            id_hasher.update(symbol);
+            id_hasher.update(&[_]u8{0});
+            id_hasher.update(artifact_hex);
+            var id_full: [32]u8 = undefined;
+            id_hasher.final(&id_full);
+            var id_buf: [16]u8 = undefined;
+            @memcpy(&id_buf, id_full[0..16]);
+            const id = try std.fmt.allocPrint(ctx.alloc, "{x}", .{id_buf});
+
+            var wasm_rel: ?[]const u8 = null;
+            var wasm_hex: ?[]const u8 = null;
+            if (runnable) {
+                const mod = wasm.emitModule(ctx.alloc, &prog, &img, 3) catch null;
+                if (mod) |m| {
+                    const fname = try std.fmt.allocPrint(ctx.alloc, "wasm/{s}.wasm", .{id});
+                    const full = try std.fmt.allocPrint(ctx.alloc, "{s}/{s}", .{ out_dir, fname });
+                    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = full, .data = m.bytes });
+                    wasm_rel = fname;
+                    var wsha: [32]u8 = undefined;
+                    std.crypto.hash.sha2.Sha256.hash(m.bytes, &wsha, .{});
+                    wasm_hex = try std.fmt.allocPrint(ctx.alloc, "{x}", .{wsha});
+                    n_invocable += 1;
+                    if (contract) |c| if (c.evidence.len > 0) {
+                        n_verified += 1;
+                    };
+                }
+            }
+
+            const dep = swiftdep.classify(symbol);
+            if (dep.module.len > 0) {
+                const gop = try modcount.getOrPut(dep.module);
+                if (!gop.found_existing) gop.value_ptr.* = 0;
+                gop.value_ptr.* += 1;
+            }
+            for (foreign.items) |f| {
+                const gop = try modcount.getOrPut(f.module);
+                if (!gop.found_existing) gop.value_ptr.* = 0;
+                gop.value_ptr.* += 1;
+                const tgop = try modtypes.getOrPut(f.module);
+                if (!tgop.found_existing) {
+                    const l = try ctx.alloc.create(std.ArrayList([]const u8));
+                    l.* = .empty;
+                    tgop.value_ptr.* = l;
+                }
+                var present = false;
+                for (tgop.value_ptr.*.items) |t| if (std.mem.eql(u8, t, f.type_name)) {
+                    present = true;
+                };
+                if (!present) try tgop.value_ptr.*.append(ctx.alloc, f.type_name);
+            }
+
+            if (!first_entry) try entries_frag.raw(",\n");
+            first_entry = false;
+            try entries_frag.raw("  {");
+            try entries_frag.kvStr("id", id);
+            try entries_frag.raw(", ");
+            try entries_frag.kvStr("symbol", symbol);
+            try entries_frag.raw(", ");
+            try entries_frag.kvStr("module", dep.module);
+            try entries_frag.raw(", ");
+            try entries_frag.kvStr("name", if (dep.type_name.len > 0) dep.type_name else symbol);
+            try entries_frag.raw(", ");
+            try entries_frag.kvInt("functions", stats.functions);
+            try entries_frag.raw(", ");
+            try entries_frag.kvInt("instructions", stats.instructions);
+            try entries_frag.raw(", ");
+            try entries_frag.key("shims");
+            try entries_frag.raw("[");
+            for (shims.items, 0..) |sh, k| {
+                if (k != 0) try entries_frag.raw(", ");
+                try entries_frag.str(sh);
+            }
+            try entries_frag.raw("], ");
+            try entries_frag.key("foreign_types");
+            try entries_frag.raw("[");
+            for (foreign.items, 0..) |f, k| {
+                if (k != 0) try entries_frag.raw(", ");
+                try entries_frag.raw("{\"module\": ");
+                try entries_frag.str(f.module);
+                try entries_frag.raw(", \"type\": ");
+                try entries_frag.str(f.type_name);
+                try entries_frag.raw("}");
+            }
+            try entries_frag.raw("], ");
+            try entries_frag.key("external_symbols");
+            try entries_frag.raw("[");
+            for (others.items, 0..) |o2, k| {
+                if (k != 0) try entries_frag.raw(", ");
+                try entries_frag.str(o2);
+            }
+            try entries_frag.raw("], ");
+            try entries_frag.key("states");
+            try entries_frag.raw("{");
+            try entries_frag.raw("\"discovered\": true, \"translated\": true, \"linkable\": ");
+            try entries_frag.raw(if (linkable) "true" else "false");
+            try entries_frag.raw(", \"runnable\": ");
+            try entries_frag.raw(if (runnable) "true" else "false");
+            try entries_frag.raw(", \"invocable\": ");
+            try entries_frag.raw(if (wasm_rel != null) "true" else "false");
+            try entries_frag.raw(", \"verified\": ");
+            try entries_frag.raw(if (runnable and contract != null) "true" else "false");
+            try entries_frag.raw("}, ");
+            try entries_frag.key("abi");
+            try entries_frag.raw("{\"status\": ");
+            try entries_frag.str(abi_status);
+            if (contract) |c| {
+                try entries_frag.raw(", \"params\": [");
+                for (c.params, 0..) |p, k| {
+                    if (k != 0) try entries_frag.raw(", ");
+                    try entries_frag.str(p);
+                }
+                try entries_frag.raw("], \"return\": ");
+                try entries_frag.str(c.ret);
+                try entries_frag.raw(", \"abi_version\": ");
+                try entries_frag.print("{d}", .{contracts.abi_version});
+                try entries_frag.raw(", \"evidence\": ");
+                try entries_frag.str(c.evidence);
+            } else {
+                try entries_frag.raw(", \"reason\": \"no declared contract: a mangled name is not an ABI\"");
+            }
+            try entries_frag.raw("}, ");
+            try entries_frag.key("wasm");
+            if (wasm_rel) |w| try entries_frag.str(w) else try entries_frag.raw("null");
+            try entries_frag.raw(", ");
+            try entries_frag.key("wasm_sha256");
+            if (wasm_hex) |hx| try entries_frag.str(hx) else try entries_frag.raw("null");
+            try entries_frag.raw(", ");
+            try entries_frag.key("blocker");
+            if (linkable) {
+                try entries_frag.raw("null");
+            } else {
+                var blk = std.ArrayList(u8).empty;
+                for (foreign.items, 0..) |f, k| {
+                    if (k != 0) try blk.appendSlice(ctx.alloc, "; ");
+                    try blk.appendSlice(ctx.alloc, f.module);
+                    try blk.appendSlice(ctx.alloc, ".");
+                    try blk.appendSlice(ctx.alloc, f.type_name);
+                }
+                for (others.items, 0..) |o2, k| {
+                    if (foreign.items.len + k != 0) try blk.appendSlice(ctx.alloc, "; ");
+                    try blk.appendSlice(ctx.alloc, o2);
+                }
+                try entries_frag.str(blk.items);
+            }
+            try entries_frag.raw("}");
+        }
+
+        var out = json.Out.init(ctx.alloc);
+        defer out.deinit();
+        try out.raw("{\n");
+        try out.kvStr("schema", "ip2pwa.catalog.v1");
+        try out.raw(",\n");
+        try out.kvInt("schema_version", 1);
+        try out.raw(",\n");
+        try out.kvInt("abi_version", contracts.abi_version);
+        try out.raw(",\n");
+        try out.kvStr("tool", "ip2pwa");
+        try out.raw(",\n");
+        try out.key("artifact");
+        try out.raw("{\"path\": ");
+        try out.str(path);
+        try out.raw(", \"sha256\": ");
+        try out.str(artifact_hex);
+        try out.raw("}");
+        try out.raw(",\n");
+        try out.key("counts");
+        try out.print("{{\"discovered\": {d}, \"translated\": {d}, \"linkable\": {d}, \"runnable\": {d}, \"invocable\": {d}, \"verified\": {d}}}", .{
+            n_discovered, n_translated, n_linkable, n_runnable, n_invocable, n_verified,
+        });
+        try out.raw(",\n");
+        try out.key("foreign_matrix");
+        try out.raw("[");
+        {
+            const MEntry = struct { name: []const u8, n: usize };
+            var mlist = std.ArrayList(MEntry).empty;
+            var mit = modcount.iterator();
+            while (mit.next()) |kv| try mlist.append(ctx.alloc, .{ .name = kv.key_ptr.*, .n = kv.value_ptr.* });
+            std.mem.sort(MEntry, mlist.items, {}, struct {
+                fn lt(_: void, x: MEntry, y: MEntry) bool {
+                    if (x.n != y.n) return x.n > y.n;
+                    return std.mem.lessThan(u8, x.name, y.name);
+                }
+            }.lt);
+            for (mlist.items, 0..) |m, k| {
+                if (k != 0) try out.raw(", ");
+                try out.raw("{\"module\": ");
+                try out.str(m.name);
+                try out.print(", \"closures\": {d}, \"types\": [", .{m.n});
+                if (modtypes.get(m.name)) |l| {
+                    const ts = l.items;
+                    std.mem.sort([]const u8, ts, {}, struct {
+                        fn lt(_: void, a: []const u8, b: []const u8) bool {
+                            return std.mem.lessThan(u8, a, b);
+                        }
+                    }.lt);
+                    for (ts, 0..) |t, ti| {
+                        if (ti != 0) try out.raw(", ");
+                        try out.str(t);
+                    }
+                }
+                try out.raw("]}");
+            }
+        }
+        try out.raw("],\n");
+        try out.raw("\"entries\": [\n");
+        try out.raw(entries_frag.bytes());
+        try out.raw("\n]\n}\n");
+
+        const catalog_path = try std.fmt.allocPrint(ctx.alloc, "{s}/catalog.json", .{out_dir});
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = catalog_path, .data = out.bytes() });
+
+        var hash: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(out.bytes(), &hash, .{});
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "catalog: {d} discovered, {d} translated, {d} linkable, {d} runnable, {d} invocable, {d} verified\n  -> {s}  sha256={x}\n", .{
+            n_discovered, n_translated, n_linkable, n_runnable, n_invocable, n_verified, catalog_path, hash,
+        }));
         return;
     }
 

@@ -934,6 +934,24 @@ const Emitter = struct {
                 try self.byte(op_i64_extend_i32_u);
                 try self.finish(insn.rd);
             },
+            .ubfx, .sbfx => {
+                const width: u8 = insn.shift;
+                const fmask: i64 = if (width >= 64) -1 else (@as(i64, 1) << @intCast(width)) - 1;
+                try self.getRegSized(insn.rn, insn.size);
+                try self.i64c(insn.imm);
+                try self.byte(op_i64_shr_u);
+                if (insn.op == .ubfx) {
+                    try self.i64c(fmask);
+                    try self.byte(op_i64_and);
+                } else {
+                    const sh: i64 = 64 - @as(i64, width);
+                    try self.i64c(sh);
+                    try self.byte(op_i64_shl);
+                    try self.i64c(sh);
+                    try self.byte(op_i64_shr_s);
+                }
+                try self.setReg(insn.rd, insn.size);
+            },
             .lsl_imm, .lsr_imm, .asr_imm, .ror_imm => {
                 const kind: u8 = switch (insn.op) {
                     .lsl_imm => 0,

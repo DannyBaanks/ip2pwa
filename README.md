@@ -215,6 +215,26 @@ turns a wall into a list.
 
 Across the whole binary: **33 closures need Combine, 28 SwiftUI, 14 Foundation**.
 
+## Execution catalog
+
+```bash
+ip2pwa catalog ISyWebKit.ipa --out catalog/
+```
+```
+catalog: 3475 discovered, 1013 translated, 728 linkable, 2 runnable, 2 invocable, 2 verified
+```
+
+One entry per closure with: stable id (`sha256(symbol + artifact sha)`), symbol,
+module, instruction count, shims, foreign types, external symbols, the five
+states, the ABI verdict, the blocker reason and — for invocable entries only —
+the wasm path plus its sha256.
+
+States are separate on purpose: **linkable** keeps its old meaning (no
+unresolved external symbols); **runnable** adds "ABI declared"; **invocable**
+adds "a wasm artifact was emitted".
+
+ABI comes from `contracts.zig`, a declared table — never from a mangled name.
+
 ## Layout
 
 ```

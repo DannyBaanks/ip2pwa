@@ -25,6 +25,8 @@ pub const Op = enum {
     orr_i,
     eor_i,
     ands_i,
+    ubfx,
+    sbfx,
     lsl_imm,
     lsr_imm,
     asr_imm,
@@ -468,6 +470,12 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.rd = @intCast(w & 0x1F);
         switch (opc) {
             2 => { // UBFM
+                if (imms >= immr and imms < bits) {
+                    i.op = .ubfx;
+                    i.imm = @intCast(immr);
+                    i.shift = @intCast(imms - immr + 1); // width
+                    return i;
+                }
                 if (immr == 0 and imms == bits) {
                     i.op = .uxtw; // UXTB/H/W family collapsed to width
                     return i;
@@ -486,6 +494,12 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
                 return error.Unsupported;
             },
             0 => { // SBFM
+                if (imms >= immr and imms < bits) {
+                    i.op = .sbfx;
+                    i.imm = @intCast(immr);
+                    i.shift = @intCast(imms - immr + 1); // width
+                    return i;
+                }
                 if (imms == bits and immr != 0) {
                     i.op = .asr_imm;
                     i.imm = @intCast(immr);
@@ -949,6 +963,19 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                     m.flags.v = false;
                 }
                 if (rd != 31) writeReg(&m, rd, res, insn.size);
+            },
+            .ubfx, .sbfx => {
+                const v = readReg(&m, rn, insn.size);
+                const width: u8 = insn.shift;
+                const fmask: u64 = if (width >= 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(width)) - 1;
+                const field = (v >> @intCast(insn.imm)) & fmask;
+                if (insn.op == .ubfx) {
+                    writeReg(&m, rd, field, insn.size);
+                } else {
+                    const sh: u6 = @intCast(64 - width);
+                    const se: i64 = @as(i64, @bitCast(field << sh)) >> sh;
+                    writeReg(&m, rd, @bitCast(se), insn.size);
+                }
             },
             .lsl_imm, .lsr_imm, .asr_imm => {
                 const v = readReg(&m, rn, insn.size);

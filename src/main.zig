@@ -10,6 +10,7 @@ const swiftmeta = @import("swiftmeta.zig");
 const swiftdep = @import("swiftdep.zig");
 const contracts = @import("contracts.zig");
 const typeref = @import("typeref.zig");
+const typeid_mod = @import("typeid.zig");
 const parser = @import("macho/parser.zig");
 const types = @import("macho/types.zig");
 const json = @import("json.zig");
@@ -923,6 +924,88 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    if (std.mem.eql(u8, cmd, "typeid")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        var img = try image_mod.load(ctx.alloc, &parsed, true);
+        defer img.deinit();
+
+        // Fuente B: simbolos. Se usan como comprobacion, no como fundamento.
+        var syms = std.AutoHashMap(u64, []const u8).init(ctx.alloc);
+        defer syms.deinit();
+        if (parsed.symtab) |st| {
+            const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+            if (strtab_end <= thin.len) {
+                const strtab = thin[st.stroff..strtab_end];
+                var si: usize = 0;
+                while (si < st.nsyms) : (si += 1) {
+                    const off = @as(usize, st.symoff) + si * 16;
+                    if (off + 16 > thin.len) break;
+                    const strx = std.mem.readInt(u32, thin[off..][0..4], .little);
+                    if (strx >= strtab.len) continue;
+                    const nval = std.mem.readInt(u64, thin[off + 8 ..][0..8], .little);
+                    const nz = strtab[strx..];
+                    const e = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+                    const nm = nz[0..e];
+                    if (!std.mem.startsWith(u8, nm, "_$s")) continue;
+                    if (!std.mem.endsWith(u8, nm, "Mn")) continue;
+                    try syms.put(nval, nm);
+                }
+            }
+        }
+
+        var sec_addr: u64 = 0;
+        var sec_off: usize = 0;
+        var sec_size: u64 = 0;
+        var found = false;
+        for (parsed.segments) |seg| for (seg.sections) |sec| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&sec.sectname, 0), "__swift5_typeref")) {
+                sec_addr = sec.addr;
+                sec_off = sec.offset;
+                sec_size = sec.size;
+                found = true;
+            }
+        };
+        if (!found) {
+            try ctx.stdout.writeStreamingAll(io, "sin __swift5_typeref\n");
+            return;
+        }
+        const base = image_mod.new_base + (sec_addr - img.orig_base);
+        const bytes = parsed.raw[sec_off..][0..@intCast(sec_size)];
+        var rep = try typeref.scan(ctx.alloc, bytes, base, 8);
+        defer typeref.deinit(ctx.alloc, &rep);
+
+        var line: [1024]u8 = undefined;
+        var n_ok: usize = 0;
+        var n_bad: usize = 0;
+        var n_sym: usize = 0;
+        try ctx.stdout.writeStreamingAll(io, "# addr\tkind\tstatus\tdepth\tsymbol\tidentity\n");
+        for (rep.refs) |r| {
+            if (r.kind != .relative_direct) continue;
+            var id = typeid_mod.identity(ctx.alloc, img.mem, r.target) catch {
+                n_bad += 1;
+                continue;
+            };
+            defer typeid_mod.deinit(ctx.alloc, &id);
+            const vm: u64 = img.orig_base + (r.target - image_mod.new_base);
+            const sym: []const u8 = syms.get(vm) orelse "-";
+            if (sym.len > 1) n_sym += 1;
+            if (id.status == .ok) n_ok += 1 else n_bad += 1;
+            const kctx: ?typeid_mod.Context = typeid_mod.readContext(img.mem, r.target) catch null;
+            const kl: []const u8 = if (kctx) |c| c.kind.label() else "?";
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\t{s}\t{s}\t{d}\t{s}\t{s}\n", .{
+                r.target, kl, @tagName(id.status), id.depth, sym, id.text,
+            }));
+        }
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "# total_ok={d} total_fail={d} con_simbolo={d}\n", .{ n_ok, n_bad, n_sym }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "typeref-names")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
@@ -1420,4 +1503,5 @@ test {
     _ = @import("wasm.zig");
     _ = @import("extract.zig");
     _ = @import("typeref.zig");
+    _ = @import("typeid.zig");
 }

@@ -933,6 +933,129 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    if (std.mem.eql(u8, cmd, "extrefs")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        var img = try image_mod.load(ctx.alloc, &parsed, true);
+        defer img.deinit();
+        var bnd = try binds_mod.resolve(ctx.alloc, &parsed, &img);
+        defer bnd.deinit();
+
+        var sec_addr: u64 = 0;
+        var sec_off: usize = 0;
+        var sec_size: u64 = 0;
+        var found = false;
+        for (parsed.segments) |seg| for (seg.sections) |sec| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&sec.sectname, 0), "__swift5_typeref")) {
+                sec_addr = sec.addr;
+                sec_off = sec.offset;
+                sec_size = sec.size;
+                found = true;
+            }
+        };
+        if (!found) {
+            try ctx.stdout.writeStreamingAll(io, "sin __swift5_typeref\n");
+            return;
+        }
+        const base = image_mod.new_base + (sec_addr - img.orig_base);
+        const bytes = parsed.raw[sec_off..][0..@intCast(sec_size)];
+        var rep = try typeref.scan(ctx.alloc, bytes, base, 8);
+        defer typeref.deinit(ctx.alloc, &rep);
+
+        var line: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line,
+            "# fixups: ptr_format={d} chained={d} classic_rebases={d} bind_slots={d} got={d}\n", .{
+                img.ptr_format, img.chained_fixups, img.classic_rebases, img.bind_slots.len, bnd.got.count(),
+            }));
+        try ctx.stdout.writeStreamingAll(io, "# slot\tstate\tsymbol\tcontent\ttarget\n");
+
+        var n_bind: usize = 0;
+        var n_bind_noname: usize = 0;
+        var n_zero: usize = 0;
+        var n_desc: usize = 0;
+        var n_named: usize = 0;
+        var n_bad: usize = 0;
+        for (rep.refs) |r| {
+            if (r.kind != .relative_indirect) continue;
+            const slot = r.target;
+            const sym: []const u8 = bnd.got.get(slot) orelse "-";
+            if (sym.len > 1) {
+                n_bind += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tbind\t{s}\t-\t-\n", .{ slot, sym }));
+                continue;
+            }
+            var is_bind_slot = false;
+            for (img.bind_slots) |bs| {
+                if (bs.addr == slot) {
+                    is_bind_slot = true;
+                    break;
+                }
+            }
+            if (is_bind_slot) {
+                n_bind_noname += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tbind_sin_nombre\t-\t-\t-\n", .{slot}));
+                continue;
+            }
+            if (slot + 4 > img.mem.len) {
+                n_bad += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tfuera_de_memoria\t-\t-\t-\n", .{slot}));
+                continue;
+            }
+            const content = std.mem.readInt(i32, img.mem[@intCast(slot)..][0..4], .little);
+            if (content == 0) {
+                n_zero += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tslot_cero\t-\t0\t-\n", .{slot}));
+                continue;
+            }
+            const target: u64 = @bitCast(@as(i64, @bitCast(slot)) +% @as(i64, content));
+            var mapped = false;
+            for (img.segments) |sg| {
+                if (target >= sg.new_addr and target < sg.new_addr + sg.vmsize) mapped = true;
+            }
+            var desc = false;
+            if (mapped and target + 8 <= img.mem.len) {
+                const flags = std.mem.readInt(u32, img.mem[@intCast(target)..][0..4], .little);
+                desc = (flags & 0x1F) <= 18;
+            }
+            // Una referencia a un tipo de otra imagen puede guardar no un
+            // descriptor sino el nombre manglado (el runtime resuelve por
+            // nombre). Se clasifica, no se finge un descriptor.
+            var named = false;
+            if (!desc and target < img.mem.len) {
+                const rest = img.mem[@intCast(target)..];
+                const lim = @min(rest.len, 200);
+                const z = std.mem.indexOfScalar(u8, rest[0..lim], 0) orelse lim;
+                if (z >= 6) {
+                    var printable: usize = 0;
+                    for (rest[0..z]) |ch| {
+                        if ((ch >= 0x20 and ch < 0x7F) or ch == 0x01 or ch == 0x02) printable += 1;
+                    }
+                    named = printable * 10 >= z * 9;
+                }
+            }
+            if (desc) {
+                n_desc += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tdescriptor_interno\t-\t{d}\t0x{x}\n", .{ slot, content, target }));
+            } else if (named) {
+                n_named += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tnombre_manglado\t-\t{d}\t0x{x}\n", .{ slot, content, target }));
+            } else {
+                n_bad += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "0x{x}\tsin_descriptor\t-\t{d}\t0x{x}\n", .{ slot, content, target }));
+            }
+        }
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line,
+            "# indirectas: bind={d} bind_sin_nombre={d} slot_cero={d} descriptor_interno={d} nombre_manglado={d} no_resueltas={d}\n", .{
+                n_bind, n_bind_noname, n_zero, n_desc, n_named, n_bad,
+            }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "typeid")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);

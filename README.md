@@ -235,6 +235,14 @@ adds "a wasm artifact was emitted".
 
 ABI comes from `contracts.zig`, a declared table — never from a mangled name.
 
+## Foreign metadata
+
+First experiment (singleton-metadata identity) is **falsified by execution** and
+documented in `docs/PROPOSAL-FOREIGN-METADATA.md` §10: it changes the
+classification by exactly the predicted 33 closures, but the accessor passes
+`x0 = 0` and the identity returns it, so the caller dereferences null. The cheap
+path does not exist; those closures need real metadata production.
+
 ## Layout
 
 ```

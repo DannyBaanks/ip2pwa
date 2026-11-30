@@ -94,6 +94,10 @@ shape and `ip2pwa needs` prints exactly what a closure lacks (`Foundation.URL`,
 
 Measured across ISyWebKit: 33 closures need Combine, 28 SwiftUI, 14 Foundation.
 
+Execution catalog is live (2026-11-30): `ip2pwa catalog` emits one entry per
+closure and the PWA at `/ipa/catalog/` explores, inspects and runs the two
+entries with a declared ABI. Evidence: `docs/EVIDENCE-CATALOG.md`.
+
 Next: decide the policy per module — ship its metadata with the artifact, or
 refuse the translation with that list. The list already exists, so this is a
 product decision, not a research one.

@@ -31,13 +31,24 @@ cp "$tmp/translate.json" "$DEST/translate.json"
 # El inspector que corre en la pagina: mismo Zig que el CLI, compilado a wasm.
 "$ROOT/tools/build_browser_inspector.sh" "$DEST/inspect.wasm"
 
+# Catalogo de ejecucion: todas las clausuras + wasm de las invocables.
+CATDIR="$DEST/catalog"
+# Solo se regenera lo que produce el traductor: la pagina y el worker son
+# estaticos y no deben perderse al republicar.
+mkdir -p "$CATDIR/wasm"
+rm -f "$CATDIR/catalog.json"; rm -rf "$CATDIR/wasm"; mkdir -p "$CATDIR/wasm"
+"$TOOL" catalog "$IPA" --out "$CATDIR" >/dev/null
+CAT_SHA=$(shasum -a 256 "$CATDIR/catalog.json" | cut -d' ' -f1)
+echo "catalogo: $(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['counts'])" "$CATDIR/catalog.json")"
+
+
 IPA_SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
 WASM_SHA=$(shasum -a 256 "$DEST/program.wasm" | cut -d' ' -f1)
 VERSION=$(sed -n 's/.*CFBundleShortVersionString.*//p' "$ISYWEBKIT/Info.plist" >/dev/null 2>&1; echo "0.1.0")
 
-python3 - "$DEST/agent-manifest.json" "$DEST/translate.json" "$IPA_SHA" "$WASM_SHA" "$VERSION" <<'PY'
+python3 - "$DEST/agent-manifest.json" "$DEST/translate.json" "$IPA_SHA" "$WASM_SHA" "$VERSION" "$CAT_SHA" <<'PY'
 import json, sys
-out, tjson, ipa_sha, wasm_sha, version = sys.argv[1:6]
+out, tjson, ipa_sha, wasm_sha, version, cat_sha = sys.argv[1:7]
 t = json.load(open(tjson))
 m = {
   "schema": "ip2pwa.agent-manifest.v0",
@@ -79,6 +90,11 @@ m = {
       "one function per module",
       "imported symbols (bind fixups) are zeroed, not resolved"
     ]
+  },
+  "catalog": {
+    "path": "catalog/catalog.json",
+    "sha256": cat_sha,
+    "schema_version": 1
   },
   "evidence": {
     "native_reference": "swiftc -O ISyWebKit/Core/ip2pwa_probe.swift (same source, Linux)",

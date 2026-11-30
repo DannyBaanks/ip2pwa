@@ -38,7 +38,8 @@ is not invocable from JavaScript with arbitrary arguments.
 | equivalence with a reference | DEMONSTRATED | `swiftc -O` of the same source; 6 + 4 vectors agree |
 | execution from ISyMusic | DEMONSTRATED | page `/ipa/catalog/` driven by CDP on the real tree |
 | player not regressed | DEMONSTRATED | ISyMusic suite 24/24; no player file touched |
-| offline after first visit | INFERRED | SW is stale-while-revalidate for same-origin GETs; not exercised with the network off |
+| offline after first visit | DEMONSTRATED | own SW (scope `/ipa/catalog/`) precaches 8 URLs; with the HTTP server killed the catalogue loads, integrity verifies and both functions execute |
+| WebKit / Safari | NOT_DEMONSTRATED | only Chromium was run |
 | WebKit / Safari | NOT_DEMONSTRATED | only Chromium was run |
 | physical iPhone | NOT_DEMONSTRATED | no device access |
 | complete app translation | NOT_DEMONSTRATED | 728/1013 still blocked |
@@ -52,6 +53,7 @@ is not invocable from JavaScript with arbitrary arguments.
 | module that loops | `TIMED_OUT · límite de 3 s` (worker terminated) |
 | user cancel | `CANCELLED · cancelado por el usuario` |
 | catalog/manifest mismatch | page refuses, renders nothing |
+| blocked closure inspection | 285 blocked; the inspector shows `Foundation.URL` + `_swift_getSingletonMetadata` |
 | wasm sha mismatch | worker rejects before instantiating |
 
 The trap/loop fixtures (`trap.wasm`, `loop.wasm`) are **not shipped**: they were
@@ -63,6 +65,7 @@ generated for the test and moved out of the published directory.
 |---|---|
 | catalog size | 653 538 B |
 | catalog fetch | 3.1 ms |
+| offline load (cache) | catalogue + both wasm served by SW, exec 12 ms / 17 ms |
 | JSON parse | 1.7 ms |
 | search over 1013 entries | 0.5 ms (54 hits) |
 | render first 60 rows | 0.5 ms |

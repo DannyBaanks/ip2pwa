@@ -39,6 +39,19 @@ mkdir -p "$CATDIR/wasm"
 rm -f "$CATDIR/catalog.json"; rm -rf "$CATDIR/wasm"; mkdir -p "$CATDIR/wasm"
 "$TOOL" catalog "$IPA" --out "$CATDIR" >/dev/null
 CAT_SHA=$(shasum -a 256 "$CATDIR/catalog.json" | cut -d' ' -f1)
+# El SW del catalogo vive en su scope: necesita el manifiesto a mano y una
+# lista de precache explicita (los wasm invocables).
+cp "$DEST/agent-manifest.json" "$CATDIR/manifest.json"
+python3 - "$CATDIR" <<'PYC'
+import json, os, sys
+d = sys.argv[1]
+urls = ["./", "./index.html", "./catalog.js", "./worker.js", "./catalog.json", "./manifest.json"]
+for f in sorted(os.listdir(os.path.join(d, "wasm"))):
+    if f.endswith(".wasm"):
+        urls.append("./wasm/" + f)
+json.dump({"urls": urls}, open(os.path.join(d, "precache.json"), "w"), indent=2)
+print("precache:", len(urls), "urls")
+PYC
 echo "catalogo: $(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['counts'])" "$CATDIR/catalog.json")"
 
 

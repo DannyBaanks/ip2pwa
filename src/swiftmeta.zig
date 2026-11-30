@@ -79,7 +79,7 @@ pub fn mangledSites(
             const nm = zstr(&sec.sectname);
             if (!std.mem.eql(u8, nm, "__cstring") and !std.mem.eql(u8, nm, "__const")) continue;
             const base_new = image_mod.new_base + (sec.addr - img.orig_base);
-            const bytes = parsed.raw[sec.offset..][0..@intCast(sec.size)];
+            const bytes = parsed.raw[sec.off..][0..@intCast(sec.size)];
             var off: usize = 0;
             while (off < bytes.len) {
                 const z = std.mem.indexOfScalar(u8, bytes[off..], 0) orelse break;
@@ -216,6 +216,74 @@ pub fn relativeNameSites(
 pub fn hasTypeMetadataRecords(parsed: *const parser.ParsedMachO) bool {
     return findSection(parsed, "__swift5_type_metadata") != null and
         findSection(parsed, "__swift5_type_metadata").?.size > 0;
+}
+
+pub const RelStats = struct {
+    entries: usize = 0,
+    direct: usize = 0,
+    indirect: usize = 0,
+    resolvable: usize = 0,
+    dangling: usize = 0,
+    in_text: usize = 0,
+    in_data: usize = 0,
+};
+
+/// Resolve a Swift relative pointer (swift::RelativeIndirectablePointer):
+/// signed 32-bit offset from the field's own address, low bit = indirect.
+fn resolveRel(img: *const image_mod.Layout, field_addr: u64, rel: i32) ?u64 {
+    const base: i64 = @bitCast(field_addr);
+    const direct: u64 = @bitCast(base +% @as(i64, rel));
+    if ((rel & 1) != 0) {
+        // indirect: the target holds an absolute pointer
+        if (direct + 8 > img.mem.len) return null;
+        return std.mem.readInt(u64, img.mem[@intCast(direct)..][0..8], .little);
+    }
+    return direct;
+}
+
+/// Walk `__swift5_typeref` and check that every relative pointer resolves into
+/// mapped memory. If one does not, the decoding rule is wrong.
+pub fn checkTyperef(parsed: *const parser.ParsedMachO, img: *const image_mod.Layout) RelStats {
+    var st = RelStats{};
+    const sec = findSection(parsed, "__swift5_typeref") orelse return st;
+    const base_new = image_mod.new_base + (sec.addr - img.orig_base);
+    const bytes = parsed.raw[sec.off..][0..@intCast(sec.size)];
+
+    var text_lo: u64 = 0;
+    var text_hi: u64 = 0;
+    for (img.segments) |sg| {
+        if (std.mem.eql(u8, sg.name, "__TEXT")) {
+            text_lo = sg.new_addr;
+            text_hi = sg.new_addr + sg.vmsize;
+        }
+    }
+
+    var i: usize = 0;
+    while (i + 4 <= bytes.len) : (i += 4) {
+        const rel = std.mem.readInt(i32, bytes[i..][0..4], .little);
+        st.entries += 1;
+        if ((rel & 1) != 0) st.indirect += 1 else st.direct += 1;
+        const t = resolveRel(img, base_new + i, rel) orelse {
+            st.dangling += 1;
+            continue;
+        };
+        // Debe caer dentro de un segmento mapeado de verdad, no solo dentro
+        // de la memoria del modulo (que incluye el stack).
+        var mapped = false;
+        for (img.segments) |sg| {
+            if (t >= sg.new_addr and t < sg.new_addr + sg.vmsize) {
+                mapped = true;
+                break;
+            }
+        }
+        if (!mapped) {
+            st.dangling += 1;
+            continue;
+        }
+        st.resolvable += 1;
+        if (t >= text_lo and t < text_hi) st.in_text += 1 else st.in_data += 1;
+    }
+    return st;
 }
 
 pub fn types(alloc: std.mem.Allocator, parsed: *const parser.ParsedMachO, img: *const image_mod.Layout) ![]Entry {

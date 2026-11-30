@@ -86,6 +86,11 @@ at zero sites). The decisive trace shows why: the first unresolved symbol in a
 real closure is `_$s10Foundation3URLVMa`, a **foreign** type accessor, so the
 lookup never runs.
 
+`__swift5_typeref` is a **stream with a kind byte**, not a flat pointer array
+(falsified: 300/3192 resolvable). The exact format lives in IRGen `TypeRef.h`,
+which is not in the public headers; get it from a Swift source checkout before
+touching the resolver. See `docs/PROPOSAL-FOREIGN-METADATA.md` §11.
+
 **Do not spend more time on the mangled-name format.**
 
 The foreign-module strategy is in: `swiftdep.zig` classifies symbols by mangled

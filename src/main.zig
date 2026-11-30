@@ -195,8 +195,17 @@ pub fn main(init: std.process.Init) !void {
         const args_raw = flagValue(args, "--args") orelse "0,0,0";
         const vals = try parseArgs(args_raw, arena);
         a64.lenient = hasFlag(args, "--lenient");
+        a64.dump_types = hasFlag(args, "--dump-types");
         var lp = try loadProgram(ctx, pair.path, pair.sym, args);
         defer lp.program.deinit();
+        // Depuración: apuntar los argumentos a memoria cero válida para poder
+        // llegar a instrucciones que de otro modo desreferencian nulos.
+        if (hasFlag(args, "--args-scratch")) {
+            const scratch: u64 = lp.image.mem.len - 0x2000;
+            const n = @min(vals.len, 3);
+            var kk: usize = 0;
+            while (kk < n) : (kk += 1) vals[kk] = scratch;
+        }
         const m = try a64.run(&lp.program, lp.image.mem, vals, lp.image.stack_top, 10_000_000);
         var b: [256]u8 = undefined;
         const line = try std.fmt.bufPrint(&b, "interp result={d} steps={d}\n", .{ @as(i64, @bitCast(m.x[0])), m.steps });
@@ -734,6 +743,23 @@ pub fn main(init: std.process.Init) !void {
         var b: [512]u8 = undefined;
         try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "catalog: {d} discovered, {d} translated, {d} linkable, {d} runnable, {d} invocable, {d} verified\n  -> {s}  sha256={x}\n", .{
             n_discovered, n_translated, n_linkable, n_runnable, n_invocable, n_verified, catalog_path, hash,
+        }));
+        return;
+    }
+
+    if (std.mem.eql(u8, cmd, "typeref")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        const img = try image_mod.load(ctx.alloc, &parsed, true);
+        const st = swiftmeta.checkTyperef(&parsed, &img);
+        var b: [256]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "hipotesis 'array plano de punteros relativos' sobre __swift5_typeref:\n  entries={d} direct={d} indirect={d} resolubles={d} colgando={d} (text={d} data={d})\n  => FALSADA si 'colgando' es alto: la seccion no es un array plano\n", .{
+            st.entries, st.direct, st.indirect, st.resolvable, st.dangling, st.in_text, st.in_data,
         }));
         return;
     }

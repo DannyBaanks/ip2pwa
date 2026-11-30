@@ -777,6 +777,8 @@ pub const max_call_depth: usize = 256;
 /// Debug only: treat unresolved symbols as no-ops so a trace can reach the
 /// part of the function we are studying. Never enabled by default.
 pub var lenient: bool = false;
+/// Debug: volcar los bytes del nombre de tipo en cada lookup.
+pub var dump_types: bool = false;
 
 pub fn isTypeLookupName(name: []const u8) bool {
     return std.mem.eql(u8, name, "_swift_getTypeByMangledNameInContext") or
@@ -1186,6 +1188,25 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                     if (ext.isIdentityShader()) {
                         // x0 already holds the argument
                     } else if (isTypeLookupName(ext.name)) {
+                        if (dump_types) {
+                            const a: usize = @intCast(m.x[0]);
+                            if (a + 40 <= m.mem.len) {
+                                var hx: [120]u8 = undefined;
+                                var asc: [42]u8 = undefined;
+                                var k: usize = 0;
+                                while (k < 40) : (k += 1) {
+                                    const b = m.mem[a + k];
+                                    const w = std.fmt.bufPrint(hx[k * 3 ..], "{x:0>2} ", .{b}) catch break;
+                                    _ = w;
+                                    asc[k] = if (b >= 32 and b < 127) b else '.';
+                                }
+                                std.debug.print("TYPELOOKUP x0=0x{x}\n  hex {s}\n  asc {s}\n  len_x1={d} ctx={d}\n", .{
+                                    m.x[0], hx[0 .. 40 * 3], asc[0..40], m.x[1], m.x[2],
+                                });
+                            } else {
+                                std.debug.print("TYPELOOKUP x0=0x{x} (fuera de memoria)\n", .{m.x[0]});
+                            }
+                        }
                         const accessor = program.typeAccessorFor(m.x[0]) orelse {
                             const a: usize = @intCast(m.x[0]);
                             if (a < m.mem.len) {

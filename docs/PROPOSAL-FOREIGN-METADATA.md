@@ -226,6 +226,30 @@ Esto activa el criterio de fallo del §4: se revierte.
   antes del experimento, lo que además confirma que el catálogo es determinista.
 - Clasificación del resultado: **DIVERGENT**.
 
+### Corrección del ABI (leída del runtime público, no deducida)
+
+`include/swift/Runtime/Metadata.h` declara:
+
+```c
+SWIFT_RUNTIME_EXPORT SWIFT_CC(swift)
+MetadataResponse swift_getSingletonMetadata(MetadataRequest request,
+                                            const TypeContextDescriptor *description);
+```
+
+Es decir: entra `(MetadataRequest, descriptor)` y sale un **`MetadataResponse`
+de dos palabras** `{ Metadata *Value; const ValueWitnessTable *State; }` (x0 y
+x1). No es `(Metadata*, descriptor) -> Metadata*`.
+
+Mi shim de identidad no era sólo optimista: era **inválido en ABI**. Devolvía el
+`request` como si fuera metadata y **nunca escribía x1 (la VWT)**. Eso explica el
+`ldur x8,[x0,#-8]` con x0 basura mejor que cualquier teoría semántica.
+
+Y el layout que sí hay que respetar (`docs/ABI/TypeMetadata.rst`):
+
+- VWT en `metadata[-1]`, kind en `metadata[0]`, descriptor en `metadata[1]`
+  (struct/enum).
+- `MetadataResponse.State` es la VWT; sin ella no hay tamaño ni layout.
+
 ### Qué enseña
 
 El camino barato no existe. Para desbloquear esas 33 hay que **producir metadata
@@ -235,3 +259,54 @@ vía.
 
 Siguiente candidato sigue siendo `getTypeByMangledNameInContext` (18), que ya
 tiene el despacho construido y sólo le falta el decodificador de `__swift5_typeref`.
+
+
+## 11. Decodificador de `__swift5_typeref` (2026-11-30) — acotado, no resuelto
+
+### Lo que sí está establecido
+
+`include/swift/Basic/RelativePointer.h` define las reglas:
+
+- Un puntero relativo es un **offset con signo de 32 bits desde la dirección del
+  propio campo**.
+- `RelativeIndirectablePointer`: **bit bajo = indirecto**. Si está puesto, el
+  destino es una variable que contiene el puntero absoluto.
+- `RelativeDirectPointerIntPair`: los bits bajos (`alignof(offset)-1`) guardan un
+  entero pequeño; el resto es el offset.
+
+Esto es la mitad del decodificador y está citable, no deducido.
+
+### Lo que está falsado
+
+Hipótesis "`__swift5_typeref` es un array plano de punteros relativos":
+
+```
+entradas=3192  directos=1681  indirectos=1511
+resolubles=300  colgando=2892   (9.4 %)
+```
+
+Un formato correcto resolvería ~100 %. Se probaron además registros de 5 bytes
+(`kind` + offset, desde el campo y desde +1) y dan 0.2 %. Las tres caen.
+
+**La sección no es un array plano**: es un flujo con un byte de tipo por
+referencia, y hay nombres comprimidos con sustituciones.
+
+### Lo que falta
+
+La definición exacta del flujo está en IRGen (`TypeRef`), no en las cabeceras
+públicas. Los dos intentos de traerla dieron 404:
+
+- `lib/IRGen/TypeRef.h`
+- `include/swift/Runtime/RelativePointer.h` (la ruta buena es `Basic/`)
+
+Sin ese fichero, derivar el formato por prueba y error es justo lo que el
+proyecto prohíbe. **Siguiente acción concreta**: obtener `lib/IRGen/TypeRef.h` y
+`lib/IRGen/GenType.cpp` de un checkout local de Swift (o del tarball de fuentes)
+y validar el flujo contra estos mismos 3192 registros hasta ≥99 % de
+resolubilidad. Sólo entonces tiene sentido tocar el resolver.
+
+### Estado
+
+- `ip2pwa typeref <ipa>` queda como **verificador de hipótesis**, con su salida
+  etiquetada como tal; no se usa en producción.
+- El resolver de tipos sigue sin dispararse (`mangled_sites=0`), como en §10.

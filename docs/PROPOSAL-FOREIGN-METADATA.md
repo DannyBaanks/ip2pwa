@@ -36,10 +36,11 @@ Y los **tipos extranjeros**, que era mi candidato anterior:
 |---|---:|---:|
 | `Foundation.URL` | **1** | 8 |
 | `SwiftUI.DismissAction` | 0 | 6 |
-| `Combine.Published` | 0 | 3 |
+| `Combine.Published` | 2 | 3 |
 
 **Me equivoqué al proponer `Foundation.URL`.** Con los números del catálogo delante:
-sólo 3 clausuras de todo el binario tienen un tipo extranjero como único bloqueo.
+sólo 3 clausuras de todo el binario tienen un tipo extranjero como único bloqueo
+(`Combine.Published` ×2, `Foundation.URL` ×1).
 Incorporar metadata de Foundation no desbloquearía prácticamente nada, y además
 arrastra licencias de redistribución.
 

@@ -85,7 +85,65 @@ fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
     return false;
 }
 
-fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const [:0]const u8) !struct { program: a64.Program, loc: extract.Location, image: image_mod.Layout } {
+
+/// META-02: empareja cada descriptor `$s…Mn` con su metadata `$s…Mf` ya
+/// presente en la imagen, y localiza el address point (la palabra cuyo campo
+/// siguiente ES el descriptor). Devuelve direcciones en espacio guest.
+fn metaPairs(
+    alloc: std.mem.Allocator,
+    parsed: *const parser.ParsedMachO,
+    img: *const image_mod.Layout,
+) ![]a64.MetaPair {
+    var desc = std.StringHashMap(u64).init(alloc);
+    defer desc.deinit();
+    var mf = std.StringHashMap(u64).init(alloc);
+    defer mf.deinit();
+    const st = parsed.symtab orelse return &[_]a64.MetaPair{};
+    const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+    if (strtab_end > parsed.raw.len) return &[_]a64.MetaPair{};
+    const strtab = parsed.raw[st.stroff..strtab_end];
+    var i: usize = 0;
+    while (i < st.nsyms) : (i += 1) {
+        const off = @as(usize, st.symoff) + i * 16;
+        if (off + 16 > parsed.raw.len) break;
+        const strx = std.mem.readInt(u32, parsed.raw[off..][0..4], .little);
+        if (strx >= strtab.len) continue;
+        const nval = std.mem.readInt(u64, parsed.raw[off + 8 ..][0..8], .little);
+        if (nval == 0) continue;
+        const nz = strtab[strx..];
+        const e = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+        const nm = nz[0..e];
+        if (std.mem.endsWith(u8, nm, "Mn")) {
+            try desc.put(nm[0 .. nm.len - 2], nval);
+        } else if (std.mem.endsWith(u8, nm, "Mf")) {
+            try mf.put(nm[0 .. nm.len - 2], nval);
+        }
+    }
+    var out: std.ArrayList(a64.MetaPair) = .empty;
+    errdefer out.deinit(alloc);
+    var it = desc.iterator();
+    while (it.next()) |e| {
+        const m_vm = mf.get(e.key_ptr.*) orelse continue;
+        const dnew = image_mod.new_base + (e.value_ptr.* - img.orig_base);
+        const mnew = image_mod.new_base + (m_vm - img.orig_base);
+        var ap: u64 = 0;
+        const deltas = [_]u64{ 0, 8, 16, 24, 32 };
+        for (deltas) |d| {
+            const cand = mnew + d;
+            if (cand + 16 > img.mem.len) continue;
+            const w1 = std.mem.readInt(u64, img.mem[@intCast(cand + 8)..][0..8], .little);
+            if (w1 == dnew) {
+                ap = cand;
+                break;
+            }
+        }
+        if (ap == 0) continue;
+        try out.append(alloc, .{ .desc = dnew, .meta = ap });
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const [:0]const u8) !struct { program: a64.Program, loc: extract.Location, image: image_mod.Layout, meta_pairs: []a64.MetaPair } {
     const thin = try loadThinFromAny(ctx, macho_path);
     var parsed = try parser.parseInspect(ctx.alloc, thin);
     defer parsed.deinit();
@@ -119,7 +177,9 @@ fn loadProgram(ctx: Ctx, macho_path: []const u8, sym: []const u8, args: []const 
     // ejecución (ver docs/PROPOSAL-FOREIGN-METADATA.md §10).
     const allow_singleton = hasFlag(args, "--singleton-identity") and !swiftmeta.hasTypeMetadataRecords(&parsed);
     const program = try program_builder.build(ctx.alloc, &parsed, loc.vaddr, img.orig_base, image_mod.new_base, roots, allow_singleton, &bnd, meta, sites, img.mem);
-    return .{ .program = program, .loc = loc, .image = img };
+    // Control negativo: sin tabla, el accessor no puede producir metadata.
+    const mp: []a64.MetaPair = if (hasFlag(args, "--no-meta")) &.{} else try metaPairs(ctx.alloc, &parsed, &img);
+    return .{ .program = program, .loc = loc, .image = img, .meta_pairs = mp };
 }
 
 fn flagValue(args: []const [:0]const u8, name: []const u8) ?[]const u8 {
@@ -473,6 +533,7 @@ pub fn main(init: std.process.Init) !void {
         const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
         if (strtab_end > thin.len) return;
         const strtab = thin[st.stroff..strtab_end];
+        const mp_all = try metaPairs(ctx.alloc, &parsed, &img);
 
         try std.Io.Dir.cwd().createDirPath(io, out_dir);
         const wasm_dir = try std.fmt.allocPrint(ctx.alloc, "{s}/wasm", .{out_dir});
@@ -550,7 +611,7 @@ pub fn main(init: std.process.Init) !void {
             var wasm_rel: ?[]const u8 = null;
             var wasm_hex: ?[]const u8 = null;
             if (runnable) {
-                const mod = wasm.emitModule(ctx.alloc, &prog, &img, 3) catch null;
+                const mod = wasm.emitModule(ctx.alloc, &prog, &img, 3, mp_all) catch null;
                 if (mod) |m| {
                     const fname = try std.fmt.allocPrint(ctx.alloc, "wasm/{s}.wasm", .{id});
                     const full = try std.fmt.allocPrint(ctx.alloc, "{s}/{s}", .{ out_dir, fname });
@@ -930,6 +991,105 @@ pub fn main(init: std.process.Init) !void {
             .{ calls, ok_x0, ok_x1, ok_fast, vwt }));
         const all_ok = calls > 0 and ok_x0 == calls and ok_x1 == calls and ok_fast > 0 and vwt > 0;
         try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "  -> {s}\n", .{if (all_ok) "ABI-01 PASS" else "ABI-01 FAIL"}));
+        return;
+    }
+
+    if (std.mem.eql(u8, cmd, "meta")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        var want: []const u8 = "";
+        var ai: usize = 3;
+        while (ai + 1 < args.len) : (ai += 1) {
+            if (std.mem.eql(u8, args[ai], "--sym")) want = args[ai + 1];
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        var img = try image_mod.load(ctx.alloc, &parsed, true);
+        defer img.deinit();
+
+        var desc_syms = std.StringHashMap(u64).init(ctx.alloc);
+        defer desc_syms.deinit();
+        var meta_syms = std.StringHashMap(u64).init(ctx.alloc);
+        defer meta_syms.deinit();
+        if (parsed.symtab) |st| {
+            const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+            if (strtab_end <= thin.len) {
+                const strtab = thin[st.stroff..strtab_end];
+                var si: usize = 0;
+                while (si < st.nsyms) : (si += 1) {
+                    const off = @as(usize, st.symoff) + si * 16;
+                    if (off + 16 > thin.len) break;
+                    const strx = std.mem.readInt(u32, thin[off..][0..4], .little);
+                    if (strx >= strtab.len) continue;
+                    const nval = std.mem.readInt(u64, thin[off + 8 ..][0..8], .little);
+                    const nz = strtab[strx..];
+                    const e = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+                    const nm = nz[0..e];
+                    if (std.mem.endsWith(u8, nm, "Mn")) {
+                        try desc_syms.put(nm[0 .. nm.len - 2], nval);
+                    } else if (std.mem.endsWith(u8, nm, "Mf")) {
+                        try meta_syms.put(nm[0 .. nm.len - 2], nval);
+                    }
+                }
+            }
+        }
+
+        var line: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "# descriptor\tmetadata_ap\tkind\tdesc_ptr[1]\tsize\tstride\tflags\tvwt\n", .{}));
+        var n_pair: usize = 0;
+        var n_ok: usize = 0;
+        var it = desc_syms.iterator();
+        while (it.next()) |e| {
+            const key = e.key_ptr.*;
+            if (want.len > 0 and std.mem.indexOf(u8, key, want) == null) continue;
+            const mf = meta_syms.get(key) orelse continue;
+            n_pair += 1;
+            const dnew = image_mod.new_base + (e.value_ptr.* - img.orig_base);
+            const mnew = image_mod.new_base + (mf - img.orig_base);
+            if (mnew < 8 or mnew + 16 > img.mem.len) continue;
+            // El simbolo Mf apunta al inicio de la asignacion; el address point
+            // es la palabra cuyo siguiente campo ES el descriptor. Se busca,
+            // no se asume.
+            var ap: u64 = 0;
+            var kind: u64 = 0;
+            var dptr: u64 = 0;
+            const deltas = [_]u64{ 0, 8, 16, 24, 32 };
+            for (deltas) |delta| {
+                const cand = mnew + delta;
+                if (cand + 16 > img.mem.len) continue;
+                const w0 = std.mem.readInt(u64, img.mem[@intCast(cand)..][0..8], .little);
+                const w1 = std.mem.readInt(u64, img.mem[@intCast(cand + 8)..][0..8], .little);
+                if (w1 == dnew) {
+                    ap = cand;
+                    kind = w0;
+                    dptr = w1;
+                    break;
+                }
+            }
+            if (ap == 0) continue;
+            const vwt = std.mem.readInt(u64, img.mem[@intCast(ap - 8)..][0..8], .little);
+            var size: u64 = 0;
+            var stride: u64 = 0;
+            var flags: u64 = 0;
+            const vwt_new: u64 = if (vwt >= img.orig_base) image_mod.new_base + (vwt - img.orig_base) else vwt;
+            // ValueWitness.def: 8 testigos requeridos y DESPUES
+            // size (+0x40), stride (+0x48), flags (+0x50), extraInhabitants (+0x58).
+            if (vwt_new + 0x58 + 8 <= img.mem.len) {
+                size = std.mem.readInt(u64, img.mem[@intCast(vwt_new + 0x40)..][0..8], .little);
+                stride = std.mem.readInt(u64, img.mem[@intCast(vwt_new + 0x48)..][0..8], .little);
+                flags = std.mem.readInt(u64, img.mem[@intCast(vwt_new + 0x50)..][0..8], .little);
+            }
+            if (dptr == e.value_ptr.*) n_ok += 1;
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line,
+                "0x{x}\t0x{x}\t0x{x}\t0x{x}\t{d}\t{d}\t0x{x}\t0x{x}\n", .{
+                    e.value_ptr.*, ap, kind, dptr, size, stride, flags, vwt,
+                }));
+        }
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line,
+            "# pares_descriptor_metadata={d} descriptor_ptr_coincide={d}\n", .{ n_pair, n_ok }));
         return;
     }
 
@@ -1491,7 +1651,7 @@ pub fn main(init: std.process.Init) !void {
         var lp = try loadProgram(ctx, pair.path, pair.sym, args);
         defer lp.program.deinit();
 
-        const mod = try wasm.emitModule(arena, &lp.program, &lp.image, 3);
+        const mod = try wasm.emitModule(arena, &lp.program, &lp.image, 3, lp.meta_pairs);
         var sha: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(mod.bytes, &sha, .{});
 

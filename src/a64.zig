@@ -626,6 +626,9 @@ pub const AddrEntry = struct { addr: u64, idx: usize };
 
 pub const TypeSite = struct { str_addr: u64, accessor: u64 };
 
+/// Descriptor -> metadata ya presente en la imagen, en espacio guest (new).
+pub const MetaPair = struct { desc: u64, meta: u64 };
+
 pub const External = struct {
     name: []const u8,
     addr: u64,

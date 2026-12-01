@@ -1356,6 +1356,7 @@ pub fn emitModule(
     program: *const a64.Program,
     img: *const image_layout.Layout,
     nargs: usize,
+    meta_pairs: []const a64.MetaPair,
 ) !struct { bytes: []u8, stats: TranslateStats } {
     _ = nargs;
     if (program.funcs.len == 0) return error.NoFunctions;
@@ -1572,6 +1573,41 @@ pub fn emitModule(
                 defer e.deinit();
                 try emitTypeStub(&e, program);
                 try b.appendSlice(alloc, e.code.items);
+            } else if (std.mem.indexOf(u8, ext.name, "swift_getSingletonMetadata") != null and meta_pairs.len > 0) {
+                // META-02: la metadata ya existe en la imagen. Se devuelve la
+                // pareja (descriptor -> address point) con State = 0 (Complete),
+                // solo para descriptores verificados. Cualquier otro: trap.
+                for (meta_pairs) |mp| {
+                    try b.append(alloc, op_i32_const);
+                    try ulebList(&b, alloc, reg_base + 8);
+                    try b.append(alloc, op_i64_load);
+                    try ulebList(&b, alloc, 3);
+                    try ulebList(&b, alloc, 0);
+                    try b.append(alloc, op_i64_const);
+                    try slebList(&b, alloc, @bitCast(mp.desc));
+                    try b.append(alloc, op_i64_eq);
+                    try b.append(alloc, op_if);
+                    try b.append(alloc, 0x40);
+                    // x0 = metadata
+                    try b.append(alloc, op_i32_const);
+                    try ulebList(&b, alloc, reg_base);
+                    try b.append(alloc, op_i64_const);
+                    try slebList(&b, alloc, @bitCast(mp.meta));
+                    try b.append(alloc, op_i64_store);
+                    try ulebList(&b, alloc, 3);
+                    try ulebList(&b, alloc, 0);
+                    // x1 = State Complete (0)
+                    try b.append(alloc, op_i32_const);
+                    try ulebList(&b, alloc, reg_base + 8);
+                    try b.append(alloc, op_i64_const);
+                    try slebList(&b, alloc, 0);
+                    try b.append(alloc, op_i64_store);
+                    try ulebList(&b, alloc, 3);
+                    try ulebList(&b, alloc, 0);
+                    try b.append(alloc, op_return);
+                    try b.append(alloc, op_end);
+                }
+                try b.append(alloc, op_unreachable);
             } else if (two_reg) {
                 // Contrato declarado (contracts.zig): x0 = arg ; x1 = 2*arg + 1
                 try b.append(alloc, op_i32_const);

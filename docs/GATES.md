@@ -1,84 +1,52 @@
-# Matriz de gates — 2026-11-30
+# Matriz de gates — 2026-11-30 (Phase II)
 
-Rama `exp/abi-recovery` de `ip2pwa`. Baseline `1ba3dc5`.
+Rama `exp/abi-recovery`. Base del turno `1569a67`; HEAD al cerrar: ver
+`git log`.
 
-| Gate | Criterio | Clasificación | Evidencia |
-|---|---|---|---|
-| G01 | Baseline reproducido | **DEMONSTRATED** | HEADs `ip2pwa 1ba3dc5`, `ISyMusic 4ecb409`, `ISyWebKit 003c547` (4 ficheros ajenos); `tools/gate.sh` y `tools/isywebkit_gate.sh` verdes antes y después |
-| G02 | Fuentes Swift identificadas y fijadas | **DEMONSTRATED** | `docs/SOURCES-PROVENANCE.md`; 6 ficheros con SHA-256 en `docs/sources/` |
-| G03 | `MetadataResponse` correctamente interpretado | **DEMONSTRATED** | `docs/ABI-01-REPORT.md`; `ip2pwa abi01` → PASS (5 llamadas, x0=request, x1=descriptor, retorno x0=metadata/x1=state) |
-| G04 | Scanner typeref validado con fixtures | **DEMONSTRATED** (léxico) / **NOT_DEMONSTRATED** (semántica) | 9/9 fixtures en `src/typeref.zig`; `docs/TYPEREF-01-REPORT.md` §3 |
-| G05 | Resolución Mach-O acotada y segura | **DEMONSTRATED** | `src/image.zig` (segmentos, rangos, overflow, rebases/chained fixups ya demostrados); toda referencia se valida contra segmentos mapeados |
-| G06 | Denominador de métricas verificable | **DEMONSTRATED** | Definido por la gramática: 1 269 referencias; kinds implementados 1 210; no soportados 59 |
-| G07 | Referencias externas clasificadas | **NOT_DEMONSTRATED** | No hay referencias absolutas (`0x18..0x1F`) en `__swift5_typeref` de este artefacto; sin caso, no se puede clasificar |
-| G08 | Metadata real de un tipo acotado | **NOT_DEMONSTRATED** | No se intentó producir metadata; el contrato de retorno está demostrado, la construcción no |
-| G09 | ABI ARM64 preservada en WASM | **NOT_DEMONSTRATED** | El retorno de dos valores (x0,x1) **no** se emite todavía; requiere multi-valor wasm o convención por memoria. No se afirma nada |
-| G10 | Nueva ejecución semántica demostrada | **NOT_DEMONSTRATED** | Depende de G08/G09; no se ejecutó ruta nueva |
-| G11 | Gates anteriores sin regresiones | **DEMONSTRATED** | `GATE PASSED` en corpus (5 rutas, O0+O2, control negativo diverge) y en artefacto real (6 vectores) |
-| G12 | Tres repos funcionales sin modificación | **DEMONSTRATED** | `ISyMusic 4ecb409 dirty=0`; `ISyWebKit 003c547 dirty=4` (los 4 ajenos, sin tocar); iLoader Music no se abrió |
+| Gate | Resultado | Evidencia |
+|---|---|---|
+| G01 baseline | **DEMONSTRATED** | HEADs registrados; `tools/gate.sh` y `tools/isywebkit_gate.sh` verdes antes y después de cada fase |
+| G02 fuentes | **DEMONSTRATED** | `docs/SOURCES-PROVENANCE.md` + `docs/sources/` (7 ficheros con SHA-256) |
+| G03 MetadataResponse | **DEMONSTRATED** | `ip2pwa abi01` → PASS (5 llamadas, x0/x1 separados) |
+| G04 identidad de tipos | **DEMONSTRATED** (nominal) | `tools/typeid_oracle.sh`: 98/98 identidad == demangler, 0 discrepancias; negativo 1 discrepancia; artefacto sin símbolos 98/98. `docs/G04-TYPEID-REPORT.md` |
+| G05 Mach-O | **DEMONSTRATED** | segmentos/rangos/overflow; toda referencia validada contra memoria mapeada |
+| G06 denominador | **DEMONSTRATED** | gramática define 1269 referencias; 1210 de kinds implementados; 59 no soportadas |
+| G07 externas | **DEMONSTRATED** niveles 1–3 · **NOT** 4–5 | 1112 indirectas = 1046 bind + 43 descriptor + 23 nombre, 0 sin clasificar; fixture de dos imágenes identifica `_fixture_callee`. `docs/G07-EXTERNAL-REFS-REPORT.md` |
+| G08 metadata | **DEMONSTRATED** para un tipo acotado | `ProviderSnapshot`: accessor real devuelve `0x520b0`, State 0; VWT en `-8`; negativo `--no-meta` trap. `docs/G08-METADATA-REPORT.md` |
+| G09 retorno múltiple | **DEMONSTRATED** (fixtures) | `tools/two_reg_gate.sh`: 24 casos O0/O2, native == interp == wasm en x0 **y** x1; negativo sin contrato falla. `docs/G09-MULTI-REG-REPORT.md` |
+| G10 nueva ejecución semántica | **NOT_DEMONSTRATED** | el accessor ejecutado valida metadata, pero su "resultado" es el propio objeto de metadata. No hay aún función del artefacto con oráculo externo independiente ejecutada de extremo a extremo |
+| G11 sin regresiones | **DEMONSTRATED** | corpus (5 rutas, O0+O2, control negativo) y artefacto real (6 vectores) verdes |
+| G12 repos preservados | **DEMONSTRATED** | iLoader Music no se abrió; ISyMusic `4ecb409` dirty=0; ISyWebKit `003c547` dirty=4 (ajenos) |
 
-## Lo que este turno cambia de verdad
+## Correcciones a resultados anteriores
 
-1. **Corrección de un error propio**: el segundo registro de `MetadataResponse`
-   no es la VWT, es `MetadataState`. La VWT vive en `metadata-1`.
-2. **ABI-01 demostrado con el propio artefacto** y con un gate reproducible
-   (`ip2pwa abi01`), no con una hipótesis.
-3. **Typeref con formato real**: las dos hipótesis previas (9,4 % y 0,2 %) se
-   sustituyen por un léxico derivado de la gramática, con 100 % de resolución
-   sobre kinds implementados y un denominador independiente del resultado.
-4. **Un dato falso corregido**: eran 5 llamadas a `swift_getSingletonMetadata`,
-   no 2 (error de medición por `grep -m2`).
-
-## Lo que este turno NO demuestra
-
-- Que una clausura bloqueada ya ejecute (G10).
-- Que se pueda producir metadata válida (G08).
-- Que WASM preserve el retorno de dos valores (G09).
-- Exactitud de delimitación byte a byte del typeref: no hay implementación de
-  referencia con la que comparar; sólo se demuestra que 1 210/1 210 destinos de
-  kind implementado resuelven a mapeos válidos.
+1. **`descriptor.Name` es un nombre local sin mangling**, no un manglado
+   (CORR-02, issue swiftlang/swift#46511). La hipótesis "Name es manglado" sigue
+   falsificada; se retira la atribución a compilador/enlazador.
+2. **"1112/1112 resolubles"** medía sólo aritmética dentro de memoria mapeada.
+   La descomposición real es 1046 externas + 43 internas + 23 por nombre.
+3. **"2 llamadas a swift_getSingletonMetadata"** era un error de medición; son 5.
 
 ## Riesgos residuales
 
-1. **`MetadataRequest` no trivial.** El artefacto usa siempre request `0`
-   (complete+blocking). Valores con bits de no-bloqueo no se han observado ni
-   implementado; asumirlos sería inventar.
-2. **Estado no consumido.** En la ruta observada el llamador ignora x1 y usa
-   directamente `metadata[-1]`. Un tipo cuya metadata no esté completa haría
-   eso incorrecto; sin embargo hoy no se produce metadata alguna.
-3. **59 kinds no soportados** en `__swift5_typeref`: si alguna clausura depende
-   de uno, seguirá bloqueada. Están enumerables por posición.
-4. **`__swift5_typeref` es una sección; `__swift5_reflstr` es otra.** El nombre
-   manglado completo de una referencia vive en `__swift5_typeref` como flujo de
-   bytes, pero los strings de reflexión pueden contener referencias también. No
-   se ha medido esa segunda sección.
-5. **`descriptor.Name` no es fiable en este artefacto** (98/98 nombres planos).
-   Cualquier ruta que derive el nombre manglado del descriptor producirá basura
-   plausible; hay que usar la tabla de símbolos (`$s…Mn`). Ver
-   `docs/TYPEREF-01-REPORT.md` §7.
-6. **Productor**: el ABI se tomó de `main`; el artefacto se construyó con Swift
-   6.4.2 local. Las estructuras citadas son estables desde Swift 5.x, pero la
-   coincidencia exacta de versión es INFERRED, no demostrada.
+1. **`MetadataRequest` sólo en 0.** Los bits de no-bloqueo no se han observado;
+   no se implementan ni se adivinan.
+2. **Un solo tipo con metadata ejecutada**, y es un struct vacío. No generaliza.
+3. **size/stride sin oráculo de compilador** (TOOLCHAIN-01 bloqueado): se
+   contrastan contra la recuperación estática del mismo artefacto.
+4. **Accessors de `AppModel`/`DiagnosticsView`** no se traducen
+   (`UnsupportedInstruction`): la cobertura real es 1 de 5 sitios.
+5. **Dependencias externas identificadas, no resueltas**: SwiftUI (60 símbolos),
+   Foundation, Combine, Dispatch. No se simulan.
+6. **`--no-meta` es un interruptor de control**, no una configuración de
+   producto: retirarlo del código no debe cambiar el comportamiento por defecto.
 
 ## Próximo experimento falsable
 
-El que propuse en el informe original —"el `Name` del descriptor permite
-reconstruir el nombre manglado"— **fue ejecutado y FALSIFICADO en su primer
-paso**: 98/98 descriptores devuelven nombres planos (`ContentView`,
-`ErrorBanner`) donde `TypeMetadata.rst:371` exige nombre manglado. Ver
-`docs/TYPEREF-01-REPORT.md` §7. La prueba que separa "el productor los emite
-así" de "el enlazador los reescribe" es compilar un `.o` mínimo con el mismo
-toolchain; hoy está **bloqueada** por `error: no such module 'SwiftShims'`
-(falta el juego de flags de xtool).
+> En una función real del artefacto que consuma la metadata recién habilitada
+> (p. ej. un `body` de vista que lea un campo de `ProviderSnapshot`), el
+> resultado WASM coincide con un oráculo nativo independiente.
 
-Hipótesis vigente y falsable, sin depender de ese compilador:
-
-> El registro de tipos puede indexarse por el símbolo `$s…Mn` de la tabla de
-> símbolos y no por `descriptor.Name`.
-
-Falsación: reconstruir el mismo conjunto de tipos por ambas vías sobre este
-artefacto y comprobar que la vía `$s…Mn` cubre al menos todos los tipos que la
-vía `Name` cubre, sin colisiones, y que sus nombres demanglean con
-`swift-demangle` (oráculo independiente ya disponible). Si la cobertura por
-símbolo es menor, la hipótesis cae.
-
+Falsación: si el accessor devuelve la metadata correcta pero la función que la
+consume diverge, la capacidad es sólo nominal. Requiere resolver antes los
+`UnsupportedInstruction` que bloquean `AppModel`/`DiagnosticsView`.

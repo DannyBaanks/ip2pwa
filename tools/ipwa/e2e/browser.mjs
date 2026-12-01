@@ -18,6 +18,7 @@ const req = createRequire(path.join(modDir, 'x.js'));
 const { chromium } = req('playwright-core');
 // --chromium PATH | --chromium playwright (browser installed by `playwright install chromium`)
 let exe = opt('--chromium');
+const sparticuz = !exe;
 if (exe === 'playwright') exe = undefined;
 else if (!exe) { const s = req('@sparticuz/chromium'); exe = await (s.default || s).executablePath(); }
 const jsonOut = opt('--json');
@@ -25,7 +26,7 @@ const jsonOut = opt('--json');
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`); };
 
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-gpu', ...(exe ? ['--single-process', '--no-zygote'] : [])] });
+const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-gpu', ...(sparticuz ? ['--single-process', '--no-zygote'] : [])] });
 const ctx = await browser.newContext();
 const errors = [];
 const csp = [];
@@ -239,6 +240,6 @@ try {
   await browser.close();
 }
 const failed = results.filter((r) => !r.ok);
-console.log(`\n${results.length - failed.length}/${results.length} browser checks passed`);
-if (jsonOut) (await import('node:fs')).writeFileSync(jsonOut, JSON.stringify({ url: base, browser: browser.version?.() ?? null, passed: results.length - failed.length, total: results.length, results }, null, 2) + '\n');
+console.log(`\n${results.length - failed.length}/${results.length} browser checks passed (Chromium ${browser.version()})`);
+if (jsonOut) (await import('node:fs')).writeFileSync(jsonOut, JSON.stringify({ url: base, browser: browser.version(), passed: results.length - failed.length, total: results.length, results }, null, 2) + '\n');
 process.exit(failed.length ? 1 : 0);

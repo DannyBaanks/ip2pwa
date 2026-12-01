@@ -381,6 +381,21 @@ public final class EqualizerCapability: IPWACapability {
 
     public init(audio: AudioEngineCapability) { self.audio = audio }
 
+    /// The single place band specs reach AVAudioUnitEQ (also used by the self-test's offline
+    /// measurement, so what is measured is this code, not a copy).
+    public nonisolated static func apply(_ specs: [EQBandSpec], preampDb: Double, to eq: AVAudioUnitEQ) {
+        for (i, band) in eq.bands.enumerated() {
+            guard i < specs.count else { band.bypass = true; continue }
+            let s = specs[i]
+            band.filterType = s.kind == .parametric ? .parametric : (s.kind == .lowShelf ? .lowShelf : .highShelf)
+            band.frequency = Float(s.frequency)
+            band.gain = Float(s.gainDb)
+            band.bandwidth = Float(s.bandwidthOct)
+            band.bypass = false
+        }
+        eq.globalGain = Float(preampDb)
+    }
+
     public func call(method: String, args: Args) async throws -> [String: Any] {
         switch method {
         case "setEqualizer":
@@ -399,16 +414,7 @@ public final class EqualizerCapability: IPWACapability {
                                         gainDb: try a.double("gainDb", min: -12, max: 12)!,
                                         bandwidthOct: try a.double("bandwidthOct", min: 0.05, max: 5)!))
             }
-            for (i, band) in audio.eq.bands.enumerated() {
-                guard i < specs.count else { band.bypass = true; continue }
-                let s = specs[i]
-                band.filterType = s.kind == .parametric ? .parametric : (s.kind == .lowShelf ? .lowShelf : .highShelf)
-                band.frequency = Float(s.frequency)
-                band.gain = Float(s.gainDb)
-                band.bandwidth = Float(s.bandwidthOct)
-                band.bypass = false
-            }
-            audio.eq.globalGain = Float(pre)
+            Self.apply(specs, preampDb: pre, to: audio.eq)
             bands = specs.count
             preamp = pre
         case "enableEqualizer":

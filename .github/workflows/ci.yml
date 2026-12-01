@@ -103,7 +103,11 @@ jobs:
           if [ "$got" = "$want" ]; then
             echo "::notice title=Reproducible across machines::CI package sha256 $got == documented (built elsewhere); inspect digest line: $dg"
           else
-            echo "::error title=Package differs from the documented build::CI $got != documented $want (if src/ or ipwa/ changed, regenerate docs/ipwa/evidence; otherwise this is a reproducibility failure)"
+            # Separate container bytes from content: the digest covers every entry's sha256.
+            node tools/ipwa/ipwa.mjs extract "$RUNNER_TEMP/a.ipwa" "$RUNNER_TEMP/ax" > /dev/null
+            wantdg=$(grep -oE '^digest [0-9a-f]{64}' docs/ipwa/evidence/ISyMusic.ipwa.sha256 | cut -d' ' -f2)
+            diffs=$(diff docs/ipwa/evidence/integrity.sha256 "$RUNNER_TEMP/ax/integrity.sha256" | grep -E '^[<>]' | awk '{print $1" "$3}' | sort -k2 | head -n 40 | tr '\n' ' ')
+            echo "::error title=Package differs from the documented build::file CI $got != documented $want · content digest CI $dg vs documented $wantdg · differing entries: ${diffs:-none (same content, different container bytes)} · node $(node --version) zlib $(node -p process.versions.zlib) · $(uname -m)"
             exit 1
           fi
       - name: Verify (structure + KATs; legacy wasm must be reported FAILED, so --kat exits 1 only on unexpected results)
@@ -151,6 +155,8 @@ jobs:
     # physical device: background audio, lock screen, routes and interruptions stay untested.
     name: iOS host (Swift build, simulator self-test)
     needs: ipwa
+    # runs whenever the ipwa job produced its artifact (a later ipwa check may still fail)
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -207,6 +213,9 @@ jobs:
       - name: Run the app in the iOS Simulator (self-test)
         if: ${{ !cancelled() }}
         run: native/ios/ci/simulator-selftest.sh "$SIM" "$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/IPWAHost.app"
+      - name: AVAudioUnitEQ (offline render in the simulator) vs ISyMusic Web Audio EQ model
+        if: ${{ !cancelled() }}
+        run: node native/ios/ci/compare-eq.mjs "$RUNNER_TEMP/selftest/ipwa-selftest.json" "$RUNNER_TEMP/selftest/eq-comparison.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -75,6 +75,7 @@ enum SelfTest {
         await runtimeChecks(wv, pin: pin)
         await bridgeChecks(wv)
         await audioChecks(wv, controller: controller)
+        eqOfflineMeasurement()
         await isolationChecks(wv)
     }
 
@@ -294,6 +295,88 @@ enum SelfTest {
         check("stop → state stopped", st("stop")["state"] as? String == "stopped", "\(res("stop"))")
         check("files.import.release → released", st("release")["released"] as? Bool == true, "\(res("release"))")
         check("released token can no longer be loaded", res("afterRelease")["code"] as? String == "IPWA_E_INVALID_ARGS", "\(res("afterRelease"))")
+    }
+
+    // MARK: AVAudioUnitEQ response, measured offline (no audio hardware needed)
+    //
+    // AVAudioEngine manual rendering (offline) pulls sines through AVAudioUnitEQ configured by
+    // EQMapping + EqualizerCapability.apply — the production path — and records the gain at
+    // each ISyMusic band centre. The comparison with ISyMusic's Web Audio chain is done by CI
+    // (native/ios/ci/compare-eq.mjs) against fixtures/dsp/eq-reference.mjs, so the reference
+    // stays single-sourced. Gains are echoed so the comparator can check they equal PRESETS.
+
+    private static let eqPresets: [(String, [Double])] = [
+        ("Plano", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ("Bajos", [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
+        ("Vocal", [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1]), ("Rock", [4, 3, 1, -1, -2, 0, 2, 3, 4, 4]),
+        ("Electrónica", [5, 4, 2, 0, -1, 1, 0, 2, 4, 3]), ("Psytrance", [5, 6, 3, -1, -2, 0, 1, 3, 4, 2]),
+        ("Acústica", [2, 2, 1, 0, 1, 1, 2, 3, 2, 1]),
+    ]
+
+    private static func eqOfflineMeasurement() {
+        let fs = 48_000.0
+        var presets: [String: Any] = [:]
+        do {
+            for (name, gains) in eqPresets {
+                presets[name] = ["gains": gains, "measuredDb": try renderEQ(gains: gains, fs: fs)]
+            }
+        } catch {
+            check("AVAudioUnitEQ offline render", false, "\(error)")
+            return
+        }
+        info["eq"] = ["fs": fs, "bands": EQMapping.isymusicBands, "bandwidthOct": EQMapping.bandwidthOctaves(fromQ: EQMapping.isymusicQ), "presets": presets]
+        let flat = ((presets["Plano"] as? [String: Any])?["measuredDb"] as? [Double]) ?? []
+        let worst = flat.map(abs).max() ?? .infinity
+        // sanity of the method itself: all bands enabled at 0 dB must be transparent
+        check("AVAudioUnitEQ offline render: flat preset is transparent (|gain| < 0.05 dB)", flat.count == 10 && worst < 0.05, "max |gain| \(worst) dB")
+        let bajos = ((presets["Bajos"] as? [String: Any])?["measuredDb"] as? [Double]) ?? []
+        check("AVAudioUnitEQ offline render: Bajos boosts lows, leaves highs", bajos.count == 10 && bajos[1] > 3 && abs(bajos[8]) < 0.5, bajos.map { String(format: "%.2f", $0) }.joined(separator: " "))
+    }
+
+    private static func renderEQ(gains: [Double], fs: Double) throws -> [Double] {
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: fs, channels: 1) else { throw IPWAError(.nativeFailure, "format") }
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let eq = AVAudioUnitEQ(numberOfBands: 10)
+        engine.attach(player)
+        engine.attach(eq)
+        engine.connect(player, to: eq, format: fmt)
+        engine.connect(eq, to: engine.mainMixerNode, format: fmt)
+        try engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: 4096)
+        EqualizerCapability.apply(try EQMapping.isymusicToBands(gains: gains), preampDb: 0, to: eq)
+        eq.bypass = false
+        try engine.start()
+        defer { engine.stop() }
+        var result: [Double] = []
+        for f in EQMapping.isymusicBands {
+            let total = AVAudioFrameCount(fs * 1.2)
+            guard let src = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: total),
+                  let out = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: total),
+                  let chunk = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096) else { throw IPWAError(.nativeFailure, "buffer") }
+            src.frameLength = total
+            let sp = src.floatChannelData![0]
+            for i in 0..<Int(total) { sp[i] = Float(0.25 * sin(2 * Double.pi * f * Double(i) / fs)) }
+            player.stop()
+            eq.reset()
+            player.scheduleBuffer(src, at: nil)
+            player.play()
+            var done: AVAudioFrameCount = 0
+            while done < total {
+                let n = min(4096, total - done)
+                let status = try engine.renderOffline(n, to: chunk)
+                guard status == .success else { throw IPWAError(.nativeFailure, "renderOffline status \(status.rawValue)") }
+                memcpy(out.floatChannelData![0] + Int(done), chunk.floatChannelData![0], Int(chunk.frameLength) * MemoryLayout<Float>.size)
+                done += chunk.frameLength
+            }
+            // RMS over an integer number of cycles after a 0.4 s settling time
+            let start = Int(0.4 * fs)
+            let cycles = (0.75 * f).rounded(.down)
+            let count = Int((cycles * fs / f).rounded())
+            var e_in = 0.0, e_out = 0.0
+            let op = out.floatChannelData![0]
+            for i in start..<(start + count) { e_in += Double(sp[i]) * Double(sp[i]); e_out += Double(op[i]) * Double(op[i]) }
+            result.append(10 * log10(e_out / e_in))
+        }
+        return result
     }
 
     // MARK: isolation (remote content, scheme handler)

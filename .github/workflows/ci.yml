@@ -40,11 +40,12 @@ jobs:
 
   known-failures:
     # IP2PWA-005 falla con el enlazador de zig (rebase clásico, hallazgo H5 de
-    # docs/AUDIT-2026-12-01.md). Se ejecuta para que el fallo siga a la vista,
-    # sin bloquear. Cuando H5 se corrija, mover 005 al job `test`.
-    name: gate 005 (known failure, H5)
+    # docs/AUDIT-2026-12-01.md). Este job NO oculta el fallo: exige que ocurra.
+    # Verde = el bug documentado sigue reproduciéndose. Rojo = el gate cambió de
+    # comportamiento (H5 cerrado sin mover 005 a `test`, o fallo distinto al
+    # documentado). Así la PR puede estar verde sin mentir sobre 005.
+    name: gate 005 (known failure H5 — green while it reproduces)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: mlugg/setup-zig@v2
@@ -54,11 +55,37 @@ jobs:
         with:
           node-version: 22
       - run: zig build
-      - env:
+      - name: 005 must still fail for the documented reason (H5)
+        env:
           IP2PWA_TOOLCHAIN: zig
           IP2PWA_OUT: ${{ runner.temp }}/gate
           IP2PWA_CORPORA: "005"
-        run: bash tools/gate.sh
+        run: |
+          set +e
+          bash tools/gate.sh > "$RUNNER_TEMP/gate005.log" 2>&1
+          rc=$?
+          set -e
+          tail -n 30 "$RUNNER_TEMP/gate005.log"
+          if [ "$rc" -eq 0 ]; then
+            echo "::error title=H5 closed::IP2PWA-005 passes now. Move 005 into the 'test' job and delete this one."
+            exit 1
+          fi
+          if ! grep -q 'GATE FAILED' "$RUNNER_TEMP/gate005.log"; then
+            echo "::error title=gate 005 failed for an unexpected reason::no 'GATE FAILED' line in the output"
+            exit 1
+          fi
+          problems=$(grep -oE 'GATE FAILED: [0-9]+ problem' "$RUNNER_TEMP/gate005.log" | grep -oE '[0-9]+' || echo '?')
+          echo "::notice title=H5 reproduces (expected)::IP2PWA-005 fails on the classic rebase path with $problems mismatching vector(s); the job is green because that is the documented failure."
+          {
+            echo "## gate 005: reproduces H5 (expected failure)"
+            echo
+            echo "Exit code $rc, $problems mismatching vector(s). This is the documented H5 finding,"
+            echo "not a regression: the job is green exactly while the bug it records still happens."
+            echo
+            echo '```'
+            tail -n 15 "$RUNNER_TEMP/gate005.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   ipwa:
     # IPWA (Phase V): container/bridge/DSP unit tests, reproducible ISyMusic.ipwa build from

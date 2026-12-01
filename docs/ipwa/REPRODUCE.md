@@ -61,10 +61,11 @@ At the time of writing the results were:
 
 | | value |
 |---|---|
-| package digest (sha256 of `integrity.sha256`) | `7f1e95e355d7a982f6305523a7288b9708802f088eee4ac765cdf49ad715249b` |
-| file sha256 | `d6cb80ad86bb64e96cdec2bb2944787fe715494aedcb7d2a25dcb0acbb3a8786` |
-| entries / bytes | 101 entries, 2 033 003 B (7.2 MB uncompressed) |
-| translator commit recorded | `17ccce9` (merge of this branch with the rewritten master `8c4c5b5`; zig 0.16.0) |
+| package digest (sha256 of `integrity.sha256`) | `aac71e58fc73c7eb530e9ad0695c6b48bc8a62604c47a252a8883b091b1bdcc8` |
+| file sha256 | `17db66efc6181bffc5f7265d1c71a165be397aefa67073f81eda858f5c5d2b5c` |
+| entries / bytes | 103 entries, 2 048 394 B (7.3 MB uncompressed) |
+| translator commit recorded | `17ccce9` (merge of this branch with the rewritten master `8c4c5b5`; zig 0.16.0; node 22.22.3) |
+| host source | `native/ios` at `465d008` (the package changes whenever tracked host files change) |
 
 If you change any input, the digest changes. That is expected; compare two builds of *your*
 tree with `cmp`. With the same tree and toolchain, the file is byte-identical across machines:

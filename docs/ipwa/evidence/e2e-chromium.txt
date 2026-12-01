@@ -7,15 +7,15 @@ PASS caps (panel page, no <audio>): required audio.playback stays unresolved, no
 PASS caps: audio.equalizer → unavailable (FEATURES.dsp=false upstream) — unavailable
 PASS caps: lifecycle.foreground → wasm — wasm
 PASS caps: audio.session.background → fallback (Media Session only) — fallback
-PASS invoke: probe(0,1,-3) = 860740 from IPA wasm, matches reference — wasm (IPA)        = 860740   [10.70 ms, worker]
-PASS invoke: shouldRelaunch(off, true) = false from IPA wasm — wasm (IPA)        = 0 → false   [11.60 ms, worker]
+PASS invoke: probe(0,1,-3) = 860740 from IPA wasm, matches reference — wasm (IPA)        = 860740   [10.50 ms, worker]
+PASS invoke: shouldRelaunch(off, true) = false from IPA wasm — wasm (IPA)        = 0 → false   [12.90 ms, worker]
 PASS invoke: legacy wasm (0,1,-3) = 78625 shown as DIVERGEN — wasm (IPA)        = 78625
 PASS negative: neg-tamper → IPWA_E_HASH_MISMATCH — WASM alterado: ✓ rechazado → IPWA_E_HASH_MISMATCH
 PASS negative: neg-args → IPWA_E_INVALID_ARGS — Argumentos inválidos: ✓ rechazado → IPWA_E_INVALID_ARGS
 PASS negative: neg-native → IPWA_E_CAPABILITY_UNAVAILABLE — Capacidad nativa ausente: ✓ rechazado → IPWA_E_CAPABILITY_UNAVAILABLE
 PASS negative: neg-method → IPWA_E_METHOD_DENIED — Método fuera del contrato: ✓ rechazado → IPWA_E_METHOD_DENIED
 PASS negative: neg-legacy → IPWA_E_NOT_VERIFIED — WASM heredado de ISyMusic: ✓ rechazado → IPWA_E_NOT_VERIFIED
-PASS negative: infinite-loop wasm → IPWA_E_TIMEOUT, worker killed and respawned — IPWA_E_TIMEOUT after 319 ms; next call = 5
+PASS negative: infinite-loop wasm → IPWA_E_TIMEOUT, worker killed and respawned — IPWA_E_TIMEOUT after 314 ms; next call = 5
 PASS negative: remote <script> blocked by CSP — script-src-elem,script-src-elem,frame-src,script-src,script-src
 PASS negative: injected inline script not executed
 PASS negative: eval() from page script blocked (no unsafe-eval) — script-src,script-src

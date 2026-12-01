@@ -1,7 +1,7 @@
 ISyMusic — io.github.dannybaanks.isymusic.ipwa 2.0.0+ipwa.1  (ipwa 0.1.0)
-digest 7f1e95e355d7a982f6305523a7288b9708802f088eee4ac765cdf49ad715249b
-file   d6cb80ad86bb64e96cdec2bb2944787fe715494aedcb7d2a25dcb0acbb3a8786
-entries 101, 7239786 bytes uncompressed; layout {"contracts":2,"evidence":2,"integrity.sha256":1,"manifest.json":1,"native":16,"provenance":9,"resources":1,"wasm":3,"web":66}
+digest aac71e58fc73c7eb530e9ad0695c6b48bc8a62604c47a252a8883b091b1bdcc8
+file   17db66efc6181bffc5f7265d1c71a165be397aefa67073f81eda858f5c5d2b5c
+entries 103, 7284042 bytes uncompressed; layout {"contracts":2,"evidence":2,"integrity.sha256":1,"manifest.json":1,"native":18,"provenance":9,"resources":1,"wasm":3,"web":66}
 entry  web/index.html
 wasm   isywebkit.should_relaunch_on_foreground SEMANTICALLY_VERIFIED  product wasm/isywebkit.should_relaunch_on_foreground.wasm
 wasm   isywebkit.ip2pwa_probe             SEMANTICALLY_VERIFIED  probe wasm/isywebkit.ip2pwa_probe.wasm
@@ -13,7 +13,7 @@ cap    audio.spectrum v1              optional → swift-adapted > web > unavail
 cap    audio.session.background v1    optional → swift-original > fallback > unavailable
 cap    files.import v1                required → swift-adapted > web
 cap    lifecycle.foreground v1        optional → wasm > web > unavailable
-native source-only CODE_WRITTEN (NOT_DEMONSTRATED)
+native source-only EXECUTED (DEMONSTRATED)
 source git https://github.com/DannyBaanks/ISyMusic f374256600b9e5e8c9a544c50147de5bf6c4b42e
 source git https://github.com/DannyBaanks/ISyWebKit 9c3bfa8fbd1dae5eef0e92b4dfb52fdfb273d4d5
 source ipa ISyWebKit-0.1.0-unsigned.ipa 21d1d8a9d9960855f2ac47d580fb503612eceeda470c882e412dba7e289d6b31

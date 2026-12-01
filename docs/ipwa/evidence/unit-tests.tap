@@ -2,601 +2,601 @@ TAP version 13
 # Subtest: no transport: everything native is unavailable, nothing is sent
 ok 1 - no transport: everything native is unavailable, nothing is sent
   ---
-  duration_ms: -
+  duration_ms: 1.418695
   type: 'test'
   ...
 # Subtest: hello: validates the host reply, ignores unknown / wrong-version capabilities
 ok 2 - hello: validates the host reply, ignores unknown / wrong-version capabilities
   ---
-  duration_ms: -
+  duration_ms: 1.443986
   type: 'test'
   ...
 # Subtest: valid call round-trips and the result is schema-checked
 ok 3 - valid call round-trips and the result is schema-checked
   ---
-  duration_ms: -
+  duration_ms: 0.523163
   type: 'test'
   ...
 # Subtest: negative: fake-success adapter ({} for everything) → PROTOCOL
 ok 4 - negative: fake-success adapter ({} for everything) → PROTOCOL
   ---
-  duration_ms: -
+  duration_ms: 0.425441
   type: 'test'
   ...
 # Subtest: negative: fake-success that claims web ownership with extra fields → PROTOCOL
 ok 5 - negative: fake-success that claims web ownership with extra fields → PROTOCOL
   ---
-  duration_ms: -
+  duration_ms: 1.367329
   type: 'test'
   ...
 # Subtest: negative: method outside the contract is never sent
 ok 6 - negative: method outside the contract is never sent
   ---
-  duration_ms: -
+  duration_ms: 0.53852
   type: 'test'
   ...
 # Subtest: negative: capability not declared by host → CAPABILITY_UNAVAILABLE
 ok 7 - negative: capability not declared by host → CAPABILITY_UNAVAILABLE
   ---
-  duration_ms: -
+  duration_ms: 0.484969
   type: 'test'
   ...
 # Subtest: negative: invalid arguments never reach the host
 ok 8 - negative: invalid arguments never reach the host
   ---
-  duration_ms: -
+  duration_ms: 0.697773
   type: 'test'
   ...
 # Subtest: negative: permission denied (declared denied) is enforced client-side
 ok 9 - negative: permission denied (declared denied) is enforced client-side
   ---
-  duration_ms: -
+  duration_ms: 0.528962
   type: 'test'
   ...
 # Subtest: negative: host-side permission denial is passed through typed
 ok 10 - negative: host-side permission denial is passed through typed
   ---
-  duration_ms: -
+  duration_ms: 0.696921
   type: 'test'
   ...
 # Subtest: negative: unknown host error code is not trusted → PROTOCOL
 ok 11 - negative: unknown host error code is not trusted → PROTOCOL
   ---
-  duration_ms: -
+  duration_ms: 0.393647
   type: 'test'
   ...
 # Subtest: negative: reply with a different id → PROTOCOL
 ok 12 - negative: reply with a different id → PROTOCOL
   ---
-  duration_ms: -
+  duration_ms: 0.283334
   type: 'test'
   ...
 # Subtest: negative: bridge timeout → TIMEOUT and a cancel message is sent
 ok 13 - negative: bridge timeout → TIMEOUT and a cancel message is sent
   ---
-  duration_ms: -
+  duration_ms: 61.600259
   type: 'test'
   ...
 # Subtest: cancellation via AbortSignal → CANCELLED
 ok 14 - cancellation via AbortSignal → CANCELLED
   ---
-  duration_ms: -
+  duration_ms: 11.316442
   type: 'test'
   ...
 # Subtest: timeout bounds are part of the contract
 ok 15 - timeout bounds are part of the contract
   ---
-  duration_ms: -
+  duration_ms: 0.489384
   type: 'test'
   ...
 # Subtest: events: only declared, schema-valid events reach listeners
 ok 16 - events: only declared, schema-valid events reach listeners
   ---
-  duration_ms: -
+  duration_ms: 1.097881
   type: 'test'
   ...
 # Subtest: resolution without native host: web / unavailable / wasm / fallback, with reasons
 ok 17 - resolution without native host: web / unavailable / wasm / fallback, with reasons
   ---
-  duration_ms: -
+  duration_ms: 0.451808
   type: 'test'
   ...
 # Subtest: resolution with a host: native wins only when declared with the same impl kind
 ok 18 - resolution with a host: native wins only when declared with the same impl kind
   ---
-  duration_ms: -
+  duration_ms: 0.472993
   type: 'test'
   ...
 # Subtest: audio: web owner by default; EQ/spectrum unavailable without native
 ok 19 - audio: web owner by default; EQ/spectrum unavailable without native
   ---
-  duration_ms: -
+  duration_ms: 0.652571
   type: 'test'
   ...
 # Subtest: audio: setVolume ignored by the engine (iOS WebKit behaviour) is reported, not faked
 ok 20 - audio: setVolume ignored by the engine (iOS WebKit behaviour) is reported, not faked
   ---
-  duration_ms: -
+  duration_ms: 0.250624
   type: 'test'
   ...
 # Subtest: audio: transfer web→native keeps position, pauses web, single owner
 ok 21 - audio: transfer web→native keeps position, pauses web, single owner
   ---
-  duration_ms: -
+  duration_ms: 0.661611
   type: 'test'
   ...
 # Subtest: audio: failed transfer rolls back to web and resumes
 ok 22 - audio: failed transfer rolls back to web and resumes
   ---
-  duration_ms: -
+  duration_ms: 0.454374
   type: 'test'
   ...
 # Subtest: audio: a host that loads but reports a web owner is rejected
 ok 23 - audio: a host that loads but reports a web owner is rejected
   ---
-  duration_ms: -
+  duration_ms: 0.38656
   type: 'test'
   ...
 # Subtest: Swift method allowlist == JSON contract methods
 ok 24 - Swift method allowlist == JSON contract methods
   ---
-  duration_ms: -
+  duration_ms: 1.760576
   type: 'test'
   ...
 # Subtest: every Swift capability class only dispatches contract methods
 ok 25 - every Swift capability class only dispatches contract methods
   ---
-  duration_ms: -
+  duration_ms: 0.752545
   type: 'test'
   ...
 # Subtest: Swift error codes ⊆ JS error codes; bridge-facing codes ⊆ contract.errors
 ok 26 - Swift error codes ⊆ JS error codes; bridge-facing codes ⊆ contract.errors
   ---
-  duration_ms: -
+  duration_ms: 0.340156
   type: 'test'
   ...
 # Subtest: Swift events: names declared for their capability, payload keys within the event schema
 ok 27 - Swift events: names declared for their capability, payload keys within the event schema
   ---
-  duration_ms: -
+  duration_ms: 0.737662
   type: 'test'
   ...
 # Subtest: limits: token pattern, message size, timeouts
 ok 28 - limits: token pattern, message size, timeouts
   ---
-  duration_ms: -
+  duration_ms: 0.45351
   type: 'test'
   ...
 # Subtest: EQ: Swift accepted ranges match the contract band schema
 ok 29 - EQ: Swift accepted ranges match the contract band schema
   ---
-  duration_ms: -
+  duration_ms: 1.737889
   type: 'test'
   ...
 # Subtest: generated JSON Schemas are in sync with the runtime schema (gen-schema --check)
 ok 30 - generated JSON Schemas are in sync with the runtime schema (gen-schema --check)
   ---
-  duration_ms: -
+  duration_ms: 38.341008
   type: 'test'
   ...
 # Subtest: Q ↔ bandwidth mapping round-trips and equals the Swift constant
 ok 31 - Q ↔ bandwidth mapping round-trips and equals the Swift constant
   ---
-  duration_ms: -
+  duration_ms: 1.251866
   type: 'test'
   ...
 # Subtest: flat preset is exactly unity; mapping clamps to ±12 dB
 ok 32 - flat preset is exactly unity; mapping clamps to ±12 dB
   ---
-  duration_ms: -
+  duration_ms: 0.750365
   type: 'test'
   ...
 # Subtest: single peaking band: +6 dB exactly at f0, symmetric on a log axis (analytic)
 ok 33 - single peaking band: +6 dB exactly at f0, symmetric on a log axis (analytic)
   ---
-  duration_ms: -
+  duration_ms: 0.164229
   type: 'test'
   ...
 # Subtest: shelves reach the full gain far from the corner
 ok 34 - shelves reach the full gain far from the corner
   ---
-  duration_ms: -
+  duration_ms: 0.181756
   type: 'test'
   ...
 # Subtest: time-domain processing of synthetic sines matches the analytic curve (±0.05 dB)
 ok 35 - time-domain processing of synthetic sines matches the analytic curve (±0.05 dB)
   ---
-  duration_ms: -
+  duration_ms: 140.224806
   type: 'test'
   ...
 # Subtest: overlapping bands: the effective gain differs from the slider values (documented)
 ok 36 - overlapping bands: the effective gain differs from the slider values (documented)
   ---
-  duration_ms: -
+  duration_ms: 0.684665
   type: 'test'
   ...
 # Subtest: bandwidth semantics matter at high frequencies (why AVAudioUnitEQ needs device validation)
 ok 37 - bandwidth semantics matter at high frequencies (why AVAudioUnitEQ needs device validation)
   ---
-  duration_ms: -
+  duration_ms: 0.27036
   type: 'test'
   ...
 # Subtest: spectrum reference: full-scale bin-centred sine reads 0 dBFS; silence reads 0 everywhere
 ok 38 - spectrum reference: full-scale bin-centred sine reads 0 dBFS; silence reads 0 everywhere
   ---
-  duration_ms: -
+  duration_ms: 91.405501
   type: 'test'
   ...
 # Subtest: spectrum reference: a 1 kHz tone lands in the log-spaced bin that contains 1 kHz
 ok 39 - spectrum reference: a 1 kHz tone lands in the log-spaced bin that contains 1 kHz
   ---
-  duration_ms: -
+  duration_ms: 73.679367
   type: 'test'
   ...
 # Subtest: generated fixtures are deterministic and match fixtures.sha256
 ok 40 - generated fixtures are deterministic and match fixtures.sha256
   ---
-  duration_ms: -
+  duration_ms: 170.947871
   type: 'test'
   ...
 # Subtest: package opens and verifies
 ok 41 - package opens and verifies
   ---
-  duration_ms: -
+  duration_ms: 68.609069
   type: 'test'
   ...
 # Subtest: isywebkit.ip2pwa_probe: IPA wasm == reference on 20000 random vectors
 ok 42 - isywebkit.ip2pwa_probe: IPA wasm == reference on 20000 random vectors
   ---
-  duration_ms: -
+  duration_ms: 136.278613
   type: 'test'
   ...
 # Subtest: isywebkit.ip2pwa_fold: IPA wasm == reference on 20000 random vectors
 ok 43 - isywebkit.ip2pwa_fold: IPA wasm == reference on 20000 random vectors
   ---
-  duration_ms: -
+  duration_ms: 126.408159
   type: 'test'
   ...
 # Subtest: isywebkit.should_relaunch_on_foreground: exhaustive domain
 ok 44 - isywebkit.should_relaunch_on_foreground: exhaustive domain
   ---
-  duration_ms: -
+  duration_ms: 84.626695
   type: 'test'
   ...
 # Subtest: negative control: the legacy ISyMusic wasm diverges on random vectors too
 ok 45 - negative control: the legacy ISyMusic wasm diverges on random vectors too
   ---
-  duration_ms: -
+  duration_ms: 67.359881
   type: 'test'
   ...
 # Subtest: build → verify → KAT → extract (happy path)
 ok 46 - build → verify → KAT → extract (happy path)
   ---
-  duration_ms: -
+  duration_ms: 36.104624
   type: 'test'
   ...
 # Subtest: tampered file (integrity not updated) → HASH_MISMATCH
 ok 47 - tampered file (integrity not updated) → HASH_MISMATCH
   ---
-  duration_ms: -
+  duration_ms: 8.028989
   type: 'test'
   ...
 # Subtest: tampered manifest (integrity not updated) → HASH_MISMATCH
 ok 48 - tampered manifest (integrity not updated) → HASH_MISMATCH
   ---
-  duration_ms: -
+  duration_ms: 6.853953
   type: 'test'
   ...
 # Subtest: consistent re-signing of integrity passes verify, but a pinned digest catches it (integrity ≠ authenticity)
 ok 49 - consistent re-signing of integrity passes verify, but a pinned digest catches it (integrity ≠ authenticity)
   ---
-  duration_ms: -
+  duration_ms: 5.216526
   type: 'test'
   ...
 # Subtest: unlisted entry / missing entry / missing integrity
 ok 50 - unlisted entry / missing entry / missing integrity
   ---
-  duration_ms: -
+  duration_ms: 8.608413
   type: 'test'
   ...
 # Subtest: integrity file format is strict
 ok 51 - integrity file format is strict
   ---
-  duration_ms: -
+  duration_ms: 8.377463
   type: 'test'
   ...
 # Subtest: version mismatch: formatVersion and runtime.min
 ok 52 - version mismatch: formatVersion and runtime.min
   ---
-  duration_ms: -
+  duration_ms: 6.482523
   type: 'test'
   ...
 # Subtest: schema: unknown property, remote content, wrong types → SCHEMA
 ok 53 - schema: unknown property, remote content, wrong types → SCHEMA
   ---
-  duration_ms: -
+  duration_ms: 10.396119
   type: 'test'
   ...
 # Subtest: duplicate JSON keys in the manifest (parser differential) → JSON
 ok 54 - duplicate JSON keys in the manifest (parser differential) → JSON
   ---
-  duration_ms: -
+  duration_ms: 2.302479
   type: 'test'
   ...
 # Subtest: semantics: wasm hash/size, missing provenance, SEMANTICALLY_VERIFIED without KAT
 ok 55 - semantics: wasm hash/size, missing provenance, SEMANTICALLY_VERIFIED without KAT
   ---
-  duration_ms: -
+  duration_ms: 11.437784
   type: 'test'
   ...
 # Subtest: staging with a symlink is refused
 ok 56 - staging with a symlink is refused
   ---
-  duration_ms: -
+  duration_ms: 0.965623
   type: 'test'
   ...
 # Subtest: wrong wasm (valid hash, wrong semantics) is caught by KAT, not by hashes
 ok 57 - wrong wasm (valid hash, wrong semantics) is caught by KAT, not by hashes
   ---
-  duration_ms: -
+  duration_ms: 24.416617
   type: 'test'
   ...
 # Subtest: wasm requesting imports is refused (deny-by-default)
 ok 58 - wasm requesting imports is refused (deny-by-default)
   ---
-  duration_ms: -
+  duration_ms: 3.737769
   type: 'test'
   ...
 # Subtest: CLI exit codes: verify ok=0, tampered=1, usage=2, wrong wasm with --kat=1
 ok 59 - CLI exit codes: verify ok=0, tampered=1, usage=2, wrong wasm with --kat=1
   ---
-  duration_ms: -
+  duration_ms: 252.119569
   type: 'test'
   ...
 # Subtest: extract never writes outside the destination even if a check were bypassed
 ok 60 - extract never writes outside the destination even if a check were bypassed
   ---
-  duration_ms: -
+  duration_ms: 5.219123
   type: 'test'
   ...
 # Subtest: pure-JS SHA-256 fallback matches node:crypto
 ok 61 - pure-JS SHA-256 fallback matches node:crypto
   ---
-  duration_ms: -
+  duration_ms: 20.91762
   type: 'test'
   ...
 # Subtest: strict JSON: duplicates (incl. nested and escaped), BOM, lone surrogates
 ok 62 - strict JSON: duplicates (incl. nested and escaped), BOM, lone surrogates
   ---
-  duration_ms: -
+  duration_ms: 1.277259
   type: 'test'
   ...
 # Subtest: schema-lite refuses unknown keywords (no silently unenforced constraints)
 ok 63 - schema-lite refuses unknown keywords (no silently unenforced constraints)
   ---
-  duration_ms: -
+  duration_ms: 0.694748
   type: 'test'
   ...
 # Subtest: argument validation: Int64 range, bool and enum domains
 ok 64 - argument validation: Int64 range, bool and enum domains
   ---
-  duration_ms: -
+  duration_ms: 0.665432
   type: 'test'
   ...
 # Subtest: KAT gate: passing, failing and empty
 ok 65 - KAT gate: passing, failing and empty
   ---
-  duration_ms: -
+  duration_ms: 8.227191
   type: 'test'
   ...
 # Subtest: wasm hash mismatch is refused before compilation
 ok 66 - wasm hash mismatch is refused before compilation
   ---
-  duration_ms: -
+  duration_ms: 0.935427
   type: 'test'
   ...
 # Subtest: two independent reference transcriptions (JS, Python) agree on 3000 random vectors
 ok 67 - two independent reference transcriptions (JS, Python) agree on 3000 random vectors
   ---
-  duration_ms: -
+  duration_ms: 36.536599
   type: 'test'
   ...
 # Subtest: writer is deterministic and the reader round-trips
 ok 68 - writer is deterministic and the reader round-trips
   ---
-  duration_ms: -
+  duration_ms: 5.125218
   type: 'test'
   ...
 # Subtest: craftZip baseline is accepted (so negatives below test one thing each)
 ok 69 - craftZip baseline is accepted (so negatives below test one thing each)
   ---
-  duration_ms: -
+  duration_ms: 0.982237
   type: 'test'
   ...
 # Subtest: reject: path traversal ../
 ok 70 - reject: path traversal ../
   ---
-  duration_ms: -
+  duration_ms: 0.360179
   type: 'test'
   ...
 # Subtest: reject: absolute path
 ok 71 - reject: absolute path
   ---
-  duration_ms: -
+  duration_ms: 0.2606
   type: 'test'
   ...
 # Subtest: reject: backslash
 ok 72 - reject: backslash
   ---
-  duration_ms: -
+  duration_ms: 0.331712
   type: 'test'
   ...
 # Subtest: reject: drive letter
 ok 73 - reject: drive letter
   ---
-  duration_ms: -
+  duration_ms: 0.33368
   type: 'test'
   ...
 # Subtest: reject: NUL in name
 ok 74 - reject: NUL in name
   ---
-  duration_ms: -
+  duration_ms: 0.188341
   type: 'test'
   ...
 # Subtest: reject: not NFC
 ok 75 - reject: not NFC
   ---
-  duration_ms: -
+  duration_ms: 1.158544
   type: 'test'
   ...
 # Subtest: reject: top-level outside layout
 ok 76 - reject: top-level outside layout
   ---
-  duration_ms: -
+  duration_ms: 0.355991
   type: 'test'
   ...
 # Subtest: reject: root file other than manifest/integrity
 ok 77 - reject: root file other than manifest/integrity
   ---
-  duration_ms: -
+  duration_ms: 0.454785
   type: 'test'
   ...
 # Subtest: reject: directory entry
 ok 78 - reject: directory entry
   ---
-  duration_ms: -
+  duration_ms: 0.207802
   type: 'test'
   ...
 # Subtest: reject: duplicate entry
 ok 79 - reject: duplicate entry
   ---
-  duration_ms: -
+  duration_ms: 0.188997
   type: 'test'
   ...
 # Subtest: reject: case-insensitive collision
 ok 80 - reject: case-insensitive collision
   ---
-  duration_ms: -
+  duration_ms: 0.155774
   type: 'test'
   ...
 # Subtest: reject: NFKC collision (fullwidth)
 ok 81 - reject: NFKC collision (fullwidth)
   ---
-  duration_ms: -
+  duration_ms: 0.251363
   type: 'test'
   ...
 # Subtest: reject: symlink (unix mode 120777)
 ok 82 - reject: symlink (unix mode 120777)
   ---
-  duration_ms: -
+  duration_ms: 0.128044
   type: 'test'
   ...
 # Subtest: reject: unix directory mode
 ok 83 - reject: unix directory mode
   ---
-  duration_ms: -
+  duration_ms: 0.109386
   type: 'test'
   ...
 # Subtest: reject: encrypted flag
 ok 84 - reject: encrypted flag
   ---
-  duration_ms: -
+  duration_ms: 0.165231
   type: 'test'
   ...
 # Subtest: reject: data descriptor flag
 ok 85 - reject: data descriptor flag
   ---
-  duration_ms: -
+  duration_ms: 0.106828
   type: 'test'
   ...
 # Subtest: reject: bzip2 method
 ok 86 - reject: bzip2 method
   ---
-  duration_ms: -
+  duration_ms: 0.127364
   type: 'test'
   ...
 # Subtest: reject: extra field
 ok 87 - reject: extra field
   ---
-  duration_ms: -
+  duration_ms: 0.160694
   type: 'test'
   ...
 # Subtest: reject: local/central name mismatch
 ok 88 - reject: local/central name mismatch
   ---
-  duration_ms: -
+  duration_ms: 0.197221
   type: 'test'
   ...
 # Subtest: reject: CRC mismatch
 ok 89 - reject: CRC mismatch
   ---
-  duration_ms: -
+  duration_ms: 0.166378
   type: 'test'
   ...
 # Subtest: reject: inflates beyond declared size (bomb)
 ok 90 - reject: inflates beyond declared size (bomb)
   ---
-  duration_ms: -
+  duration_ms: 2.821422
   type: 'test'
   ...
 # Subtest: reject: declared size larger than inflated
 ok 91 - reject: declared size larger than inflated
   ---
-  duration_ms: -
+  duration_ms: 0.425739
   type: 'test'
   ...
 # Subtest: reject: stored with csize != usize
 ok 92 - reject: stored with csize != usize
   ---
-  duration_ms: -
+  duration_ms: 0.184101
   type: 'test'
   ...
 # Subtest: reject: high-ratio entry (4 MiB of zeros)
 ok 93 - reject: high-ratio entry (4 MiB of zeros)
   ---
-  duration_ms: -
+  duration_ms: 22.631127
   type: 'test'
   ...
 # Subtest: reject: absolute size limits are enforced before inflating
 ok 94 - reject: absolute size limits are enforced before inflating
   ---
-  duration_ms: -
+  duration_ms: 0.3516
   type: 'test'
   ...
 # Subtest: reject: overlapping entries (two central records → one local record)
 ok 95 - reject: overlapping entries (two central records → one local record)
   ---
-  duration_ms: -
+  duration_ms: 0.262598
   type: 'test'
   ...
 # Subtest: reject: prepended bytes (e.g. a script stub before the zip)
 ok 96 - reject: prepended bytes (e.g. a script stub before the zip)
   ---
-  duration_ms: -
+  duration_ms: 0.281244
   type: 'test'
   ...
 # Subtest: reject: trailing bytes and archive comments
 ok 97 - reject: trailing bytes and archive comments
   ---
-  duration_ms: -
+  duration_ms: 0.288432
   type: 'test'
   ...
 # Subtest: reject: ZIP64 markers
 ok 98 - reject: ZIP64 markers
   ---
-  duration_ms: -
+  duration_ms: 0.169183
   type: 'test'
   ...
 # Subtest: reject: truncated / garbage input
 ok 99 - reject: truncated / garbage input
   ---
-  duration_ms: -
+  duration_ms: 0.423001
   type: 'test'
   ...
 # Subtest: checkPath accepts the layout and rejects the rest
 ok 100 - checkPath accepts the layout and rejects the rest
   ---
-  duration_ms: -
+  duration_ms: 0.356393
   type: 'test'
   ...
 1..100
@@ -607,4 +607,4 @@ ok 100 - checkPath accepts the layout and rejects the rest
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 2175.712952
+# duration_ms 2104.031677

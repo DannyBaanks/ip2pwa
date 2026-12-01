@@ -52,12 +52,12 @@
     {
       "name": "invoke: probe(0,1,-3) = 860740 from IPA wasm, matches reference",
       "ok": true,
-      "detail": "wasm (IPA)        = 860740   [10.70 ms, worker]"
+      "detail": "wasm (IPA)        = 860740   [10.50 ms, worker]"
     },
     {
       "name": "invoke: shouldRelaunch(off, true) = false from IPA wasm",
       "ok": true,
-      "detail": "wasm (IPA)        = 0 → false   [11.60 ms, worker]"
+      "detail": "wasm (IPA)        = 0 → false   [12.90 ms, worker]"
     },
     {
       "name": "invoke: legacy wasm (0,1,-3) = 78625 shown as DIVERGEN",
@@ -92,7 +92,7 @@
     {
       "name": "negative: infinite-loop wasm → IPWA_E_TIMEOUT, worker killed and respawned",
       "ok": true,
-      "detail": "IPWA_E_TIMEOUT after 319 ms; next call = 5"
+      "detail": "IPWA_E_TIMEOUT after 314 ms; next call = 5"
     },
     {
       "name": "negative: remote <script> blocked by CSP",

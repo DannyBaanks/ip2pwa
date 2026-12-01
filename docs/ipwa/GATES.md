@@ -22,8 +22,11 @@ Labels:
 
 Package under test:
 
-- `ISyMusic.ipwa`, digest `7f1e95e3…249b`;
-- file `d6cb80ad…8786`.
+- `ISyMusic.ipwa`, digest `aac71e58…dcc8`;
+- file `17db66ef…2b5c`.
+
+The iOS host results come from the `ios-host` CI job, which bundles the package built by
+the `ipwa` job of the same run. That package is byte-identical to this one (asserted in CI).
 
 The gate numbering below is this project's mapping of the Phase V brief, by content.
 

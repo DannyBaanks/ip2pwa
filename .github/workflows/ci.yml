@@ -68,6 +68,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The package records the translator commit = last commit touching src/ or build.zig.
+          # A shallow clone (or the synthetic refs/pull/N/merge) would record a different
+          # commit, so the digest could never match the documented one. Build the real head.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
@@ -89,6 +95,17 @@ jobs:
           node ipwa/isymusic/build.mjs --out "$RUNNER_TEMP/b.ipwa" --work "$RUNNER_TEMP/wb"
           cmp "$RUNNER_TEMP/a.ipwa" "$RUNNER_TEMP/b.ipwa"
           sha256sum "$RUNNER_TEMP/a.ipwa"
+      - name: Cross-machine reproducibility (CI build == documented docs/ipwa/evidence/ISyMusic.ipwa.sha256)
+        run: |
+          got=$(sha256sum "$RUNNER_TEMP/a.ipwa" | cut -d' ' -f1)
+          want=$(head -n 1 docs/ipwa/evidence/ISyMusic.ipwa.sha256 | cut -d' ' -f1)
+          dg=$(node tools/ipwa/ipwa.mjs inspect "$RUNNER_TEMP/a.ipwa" | grep -oE '[0-9a-f]{64}' | head -n 1)
+          if [ "$got" = "$want" ]; then
+            echo "::notice title=Reproducible across machines::CI package sha256 $got == documented (built elsewhere); inspect digest line: $dg"
+          else
+            echo "::error title=Package differs from the documented build::CI $got != documented $want (if src/ or ipwa/ changed, regenerate docs/ipwa/evidence; otherwise this is a reproducibility failure)"
+            exit 1
+          fi
       - name: Verify (structure + KATs; legacy wasm must be reported FAILED, so --kat exits 1 only on unexpected results)
         run: |
           node tools/ipwa/ipwa.mjs inspect "$RUNNER_TEMP/a.ipwa"
@@ -138,6 +155,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22

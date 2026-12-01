@@ -158,8 +158,10 @@ enum SelfTest {
         let legacy = mod("isymusic.legacy_ip2pwa_probe") ?? [:]
         check("legacy ISyMusic wasm detected FAILED by KAT", legacy["status"] as? String == "FAILED", "\(legacy["status"] ?? "missing")")
         let caps = r["caps"] as? [String: Any] ?? [:]
+        // capabilities.js reports a native resolution as the host's declared impl kind
+        let nativeKinds: Set<String> = ["swift-adapted", "swift-original", "linked-native"]
         for id in ["files.import", "audio.playback", "audio.equalizer", "audio.spectrum", "audio.session.background"] {
-            check("capability \(id) → native", caps[id] as? String == "native", "\(caps[id] ?? "nil")")
+            check("capability \(id) resolved to the native host", nativeKinds.contains(caps[id] as? String ?? ""), "\(caps[id] ?? "nil")")
         }
         check("capability lifecycle.foreground resolved", caps["lifecycle.foreground"] as? String != nil, "\(caps["lifecycle.foreground"] ?? "nil")", required: false)
 
@@ -268,8 +270,14 @@ enum SelfTest {
         check("load host-imported WAV → ready, duration 4 s", st("load")["state"] as? String == "ready" && abs((st("load")["duration"] as? Double ?? 0) - 4) < 0.05, "\(res("load"))")
         check("audio.equalizer.enableEqualizer", res("eq")["ok"] as? Bool == true, "\(res("eq"))")
         // Output-dependent: AVAudioEngine needs an output device. Observational in the simulator.
+        let session = AVAudioSession.sharedInstance()
+        info["audioRoute"] = session.currentRoute.outputs.map { $0.portType.rawValue }
+        info["audioSampleRate"] = session.sampleRate
+        info["audioOutputChannels"] = session.outputNumberOfChannels
         let pos = st("playing")["position"] as? Double ?? 0
-        check("AVAudioEngine plays: state playing, position advancing", st("playing")["state"] as? String == "playing" && pos > 0.5, "\(res("play")["code"] ?? "") \(st("playing"))", required: false)
+        let played = st("playing")["state"] as? String == "playing" && pos > 0.5
+        check("AVAudioEngine plays: state playing, position advancing", played,
+              "play: \(res("play")["code"] ?? "ok") \(res("play")["msg"] ?? "") · route \(info["audioRoute"] ?? "?") · \(st("playing"))", required: false)
         var peakInfo = "\(res("spec"))"
         var peakOK = false
         if let bins = st("spec")["bins"] as? [Double], let sr = st("spec")["sampleRate"] as? Double, !bins.isEmpty {
@@ -281,7 +289,8 @@ enum SelfTest {
             peakOK = abs(i - want) <= 1 && bins[i] - bins.sorted()[bins.count / 2] > 0.25
         }
         check("vDSP spectrum shows a tone peak while playing", peakOK, peakInfo, required: false)
-        check("pause holds position", (r["pausedDrift"] as? Double).map { $0 < 0.05 } ?? false, "drift \(r["pausedDrift"] ?? "nil") \(st("paused"))", required: false)
+        check("pause after playback holds position", played && st("paused")["state"] as? String == "paused" && ((r["pausedDrift"] as? Double).map { $0 < 0.05 } ?? false),
+              "drift \(r["pausedDrift"] ?? "nil") \(st("paused"))", required: false)
         check("stop → state stopped", st("stop")["state"] as? String == "stopped", "\(res("stop"))")
         check("files.import.release → released", st("release")["released"] as? Bool == true, "\(res("release"))")
         check("released token can no longer be loaded", res("afterRelease")["code"] as? String == "IPWA_E_INVALID_ARGS", "\(res("afterRelease"))")

@@ -32,7 +32,7 @@ r = json.load(open(sys.argv[1]))
 info = r.get("info", {})
 checks = r["checks"]
 def esc(s): return str(s).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-print(f"::notice title=iOS self-test environment::{esc(json.dumps({k: info.get(k) for k in ('environment','systemVersion','model','userAgent','bootSeconds','pin')}))}")
+print(f"::notice title=iOS self-test environment::{esc(json.dumps({k: info.get(k) for k in ('environment','systemVersion','model','userAgent','bootSeconds','pin','audioRoute','audioSampleRate','audioOutputChannels')}))}")
 print(f"::notice title=iOS self-test host::{esc(json.dumps({'host': info.get('host'), 'capabilities': info.get('capabilities')}))}")
 passed = [c for c in checks if c["ok"]]
 lines = [("PASS " if c["ok"] else ("FAIL " if c["required"] else "WARN ")) + c["name"] + (f" — {c['detail']}" if c["detail"] else "") for c in checks]

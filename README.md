@@ -85,6 +85,31 @@ module, `sdiv INT_MIN/-1` trapping, `smulh`). All of them are fixed.
   history. They come from older tool versions and an earlier build of the app
   (sha256 `757cea15…`, 3450 symbols). Use the table above for the current state.
 
+### Phase V: IPWA hybrid format (experimental, 2026-12-01)
+
+`.ipwa` is a verifiable container that holds:
+
+- a real web app (ISyMusic);
+- wasm translated from specific functions of an IPA (ISyWebKit), with provenance and
+  known-answer tests;
+- a deny-by-default contract for native capabilities;
+- the source of a native iOS host.
+
+It is **not** a universal IPA→PWA converter.
+
+What was demonstrated, and only in Node and Chromium on Linux:
+
+- a reproducible package;
+- hostile-input rejection;
+- 3 IPA functions verified at load time, including the real `shouldRelaunchOnForeground`
+  policy that now drives ISyMusic's foreground hook;
+- the legacy ISyMusic wasm caught as FAILED;
+- offline boot;
+- CSP and bridge negatives.
+
+The Swift host and the AVAudioEngine adapter are **code only, never compiled**. Start at
+[`docs/ipwa/README.md`](docs/ipwa/README.md).
+
 ## Quick start
 
 ```bash

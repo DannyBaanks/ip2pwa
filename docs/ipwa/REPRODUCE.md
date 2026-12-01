@@ -1,0 +1,127 @@
+# Reproducing the IPWA results
+
+All commands run from the repository root. Pinned versions:
+
+- Zig 0.16.0;
+- Node ≥ 22;
+- Python 3 (reference cross-check only);
+- git.
+
+## 1. Unit tests (no inputs needed)
+
+```sh
+node --test tools/ipwa/test/*.test.mjs
+```
+
+This runs 95 tests; the 5 tests of `isymusic-package.test.mjs` skip without a package:
+
+- `zip.test.mjs`: hostile containers;
+- `package.test.mjs`: build/verify/extract, tampering, version, schema, CLI exit codes;
+- `bridge.test.mjs`: bridge policy against a test double, capability resolution, audio
+  facade;
+- `runtime-core.test.mjs`: strict JSON, args, KAT gate, SHA-256 fallback, JS vs Python
+  references;
+- `dsp.test.mjs`: EQ and spectrum reference model, fixtures;
+- `contract-drift.test.mjs`: Swift vs contract vs JS.
+
+## 2. Inputs (pinned; the builder verifies them)
+
+```sh
+mkdir -p .local/ipa .local/src
+# IPA produced by ISyWebKit's scripts/build-ipa.sh (sha256 21d1d8a9…6b31, 241 054 B)
+curl -fsSL -o .local/ipa/ISyWebKit-0.1.0-unsigned.ipa \
+  https://raw.githubusercontent.com/DannyBaanks/ISyWebKit/main/IPA/ISyWebKit-0.1.0-unsigned.ipa
+# or: gh api -H "Accept: application/vnd.github.raw" \
+#   repos/DannyBaanks/ISyWebKit/contents/IPA/ISyWebKit-0.1.0-unsigned.ipa > .local/ipa/ISyWebKit-0.1.0-unsigned.ipa
+git clone https://github.com/DannyBaanks/ISyMusic .local/src/ISyMusic   # builder uses commit f374256
+```
+
+The IPA is never committed to this repository. `.local/` is ignored.
+
+## 3. Build the package (twice) and compare
+
+```sh
+zig build
+node ipwa/isymusic/build.mjs                                   # → .local/out/ISyMusic.ipwa
+node ipwa/isymusic/build.mjs --out /tmp/b.ipwa --work /tmp/w2
+cmp .local/out/ISyMusic.ipwa /tmp/b.ipwa && echo byte-identical
+```
+
+The package digest depends on these inputs and nothing else:
+
+- the pinned ISyMusic commit and the patch;
+- the runtime files;
+- the IPA;
+- the translator sources (last commit touching `src/` or `build.zig`, plus a dirty flag);
+- `native/ios` sources;
+- the builder.
+
+At the time of writing the results were:
+
+| | value |
+|---|---|
+| package digest (sha256 of `integrity.sha256`) | `6973b6ec0635dc059ca8ad95e4d072bffbf586f44d96c708b92e0b42fc78b405` |
+| file sha256 | `3d88f4938d7fefd8178f4c5dbdf5ba9946e33b4dcb4554412fdcea2faece8996` |
+| entries / bytes | 101 entries, 2 032 946 B (7.2 MB uncompressed) |
+| translator commit recorded | `778dfc2` (zig 0.16.0) |
+
+If you change any input, the digest changes. That is expected; compare two builds of *your*
+tree with `cmp`.
+
+## 4. Inspect, verify, differential test
+
+```sh
+node tools/ipwa/ipwa.mjs inspect .local/out/ISyMusic.ipwa
+node tools/ipwa/ipwa.mjs verify  .local/out/ISyMusic.ipwa --kat --expect <digest>
+IPWA_PKG=.local/out/ISyMusic.ipwa node --test tools/ipwa/test/isymusic-package.test.mjs
+```
+
+Expected output:
+
+- three modules `SEMANTICALLY_VERIFIED` (4/4, 15/15, 8/8);
+- the legacy ISyMusic wasm `FAILED` 9/15, declared FAILED, so `verify` exits 0;
+- packaged wasm equal to the reference on 20 000 random vectors per function.
+
+## 5. Serve (browser host) and run the E2E
+
+```sh
+node tools/ipwa/serve.mjs .local/out/ISyMusic.ipwa --host 0.0.0.0 --port 8080 --expect <digest>
+#   app:   http://localhost:8080/            (ISyMusic, with the IPWA runtime)
+#   panel: http://localhost:8080/web/ipwa-runtime/panel.html
+```
+
+For the E2E, use real Chromium, either way:
+
+```sh
+# (a) Playwright's own Chromium (what CI does)
+mkdir -p /tmp/pw && (cd /tmp/pw && npm init -y && npm i playwright-core@1.57.0 && npx playwright-core install --with-deps chromium)
+node tools/ipwa/e2e/browser.mjs --url http://127.0.0.1:8080 --modules /tmp/pw/node_modules --chromium playwright
+
+# (b) what this sandbox used: @sparticuz/chromium (no system packages needed)
+mkdir -p .local/chr && (cd .local/chr && npm i @sparticuz/chromium@158.0.0 playwright-core@1.57.0)
+node -e "const z=require('zlib'),f=require('fs');f.writeFileSync('.local/chr/al.tar',z.brotliDecompressSync(f.readFileSync('.local/chr/node_modules/@sparticuz/chromium/bin/al2023.tar.br')))"
+mkdir -p .local/chr/al && tar -xf .local/chr/al.tar -C .local/chr/al   # libnss3, libnspr4, …
+LD_LIBRARY_PATH=$PWD/.local/chr/al/lib node tools/ipwa/e2e/browser.mjs --url http://127.0.0.1:8080
+```
+
+Expected result: `36/36 browser checks passed`. Recorded output is in
+`docs/ipwa/evidence/e2e-chromium.{txt,json}`.
+
+## 6. DSP fixtures
+
+```sh
+node fixtures/dsp/gen-fixtures.mjs --out .local/dsp | diff - fixtures/dsp/fixtures.sha256
+```
+
+## 7. CI
+
+The `ipwa` job in `.github/workflows/ci.yml` runs steps 1–5 on ubuntu-latest:
+
+- unit tests;
+- build twice plus `cmp`;
+- inspect and verify;
+- the differential test;
+- the Chromium E2E.
+
+It uploads the package and `e2e.json` as an artifact. The Swift host is not built in CI,
+because there is no macOS/Xcode job.

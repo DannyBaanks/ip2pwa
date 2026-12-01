@@ -138,6 +138,15 @@ fn metaPairs(
             }
         }
         if (ap == 0) continue;
+        // VWT flags (u32 en +0x50): Incomplete = 0x00400000
+        // (MetadataValues.h:167). Una metadata incompleta tiene size/stride
+        // placeholder: devolverla como Complete seria inventar. Se omite y el
+        // stub hara unreachable.
+        const vwt = std.mem.readInt(u64, img.mem[@intCast(ap - 8)..][0..8], .little);
+        if (vwt < img.mem.len and vwt + 0x54 <= img.mem.len) {
+            const flags = std.mem.readInt(u32, img.mem[@intCast(vwt + 0x50)..][0..4], .little);
+            if ((flags & 0x00400000) != 0) continue;
+        }
         try out.append(alloc, .{ .desc = dnew, .meta = ap });
     }
     return out.toOwnedSlice(alloc);
@@ -994,6 +1003,98 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
+    if (std.mem.eql(u8, cmd, "metascan")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        var want: []const u8 = "";
+        var ai: usize = 3;
+        while (ai + 1 < args.len) : (ai += 1) {
+            if (std.mem.eql(u8, args[ai], "--desc")) want = args[ai + 1];
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        var img = try image_mod.load(ctx.alloc, &parsed, true);
+        defer img.deinit();
+
+        // descriptor por nombre Mn, o por direccion guest (--desc 0x42f78)
+        var d_vm: u64 = 0;
+        if (std.mem.startsWith(u8, want, "0x")) {
+            d_vm = std.fmt.parseInt(u64, want[2..], 16) catch return;
+            d_vm = img.orig_base + (d_vm - image_mod.new_base);
+        } else {
+            if (parsed.symtab) |st| {
+                const strtab_end = @as(usize, st.stroff) + @as(usize, st.strsize);
+                if (strtab_end <= thin.len) {
+                    const strtab = thin[st.stroff..strtab_end];
+                    var si: usize = 0;
+                    while (si < st.nsyms) : (si += 1) {
+                        const off = @as(usize, st.symoff) + si * 16;
+                        if (off + 16 > thin.len) break;
+                        const strx = std.mem.readInt(u32, thin[off..][0..4], .little);
+                        if (strx >= strtab.len) continue;
+                        const nz = strtab[strx..];
+                        const e = std.mem.indexOfScalar(u8, nz, 0) orelse nz.len;
+                        const nm = nz[0..e];
+                        if (!std.mem.endsWith(u8, nm, "Mn")) continue;
+                        if (std.mem.indexOf(u8, nm, want) == null) continue;
+                        d_vm = std.mem.readInt(u64, thin[off + 8 ..][0..8], .little);
+                        break;
+                    }
+                }
+            }
+        }
+        if (d_vm == 0) {
+            try ctx.stdout.writeStreamingAll(io, "descriptor no encontrado\n");
+            return;
+        }
+        const dnew = image_mod.new_base + (d_vm - img.orig_base);
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            "# descriptor vm=0x{x} guest=0x{x}\n# ap\tkind\tdesc_ok\tvwt\tsize\tstride\tflags\tvwt_ptr_ok\tcode_ptrs\n", .{ d_vm, dnew }));
+
+        var hits: usize = 0;
+        var ok_hits: usize = 0;
+        var i: usize = 8;
+        while (i + 8 <= img.mem.len) : (i += 8) {
+            const w = std.mem.readInt(u64, img.mem[i..][0..8], .little);
+            if (w != dnew) continue;
+            // candidato: la palabra anterior es el kind de un metadata
+            const ap = i - 8;
+            const kind_w = std.mem.readInt(u64, img.mem[ap..][0..8], .little);
+            const kind: u64 = kind_w & 0x7FF;
+            if (!(kind == 0 or kind == 0x200 or kind == 0x201 or kind == 0x202 or kind == 0x203)) continue;
+            hits += 1;
+            if (ap < 8) continue;
+            const vwt = std.mem.readInt(u64, img.mem[ap - 8 ..][0..8], .little);
+            if (vwt >= img.mem.len or vwt + 0x58 > img.mem.len) {
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b, "0x{x}\t0x{x}\t-\t0x{x}\t-\t-\t-\tNO\t-\n", .{ ap, kind, vwt }));
+                continue;
+            }
+            // la VWT debe empezar con punteros a codigo (o 0): 8 testigos
+            var code_ptrs: usize = 0;
+            var k: usize = 0;
+            while (k < 8) : (k += 1) {
+                const p = std.mem.readInt(u64, img.mem[@intCast(vwt + k * 8)..][0..8], .little);
+                if (p == 0 or p < img.mem.len) code_ptrs += 1;
+            }
+            const size = std.mem.readInt(u64, img.mem[@intCast(vwt + 0x40)..][0..8], .little);
+            const stride = std.mem.readInt(u64, img.mem[@intCast(vwt + 0x48)..][0..8], .little);
+            const flags = std.mem.readInt(u64, img.mem[@intCast(vwt + 0x50)..][0..8], .little);
+            const plausible = code_ptrs == 8 and size <= stride and stride % 8 == 0;
+            if (plausible) ok_hits += 1;
+            try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+                "0x{x}\t0x{x}\tPASS\t0x{x}\t{d}\t{d}\t0x{x}\t{s}\t{d}/8\n", .{
+                    ap, kind, vwt, size, stride, flags, if (plausible) "PASS" else "NO", code_ptrs,
+                }));
+        }
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            "# candidatos={d} vwt_plausible={d}\n", .{ hits, ok_hits }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "meta")) {
         if (args.len < 3) {
             try ctx.stdout.writeStreamingAll(io, usage);
@@ -1038,7 +1139,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         var line: [512]u8 = undefined;
-        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "# descriptor\tmetadata_ap\tkind\tdesc_ptr[1]\tsize\tstride\tflags\tvwt\n", .{}));
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line, "# descriptor\tmetadata_ap\tkind\tdesc_ptr[1]\tsize\tstride\tflags\tvwt\tincomplete\n", .{}));
         var n_pair: usize = 0;
         var n_ok: usize = 0;
         var it = desc_syms.iterator();
@@ -1077,15 +1178,17 @@ pub fn main(init: std.process.Init) !void {
             const vwt_new: u64 = if (vwt >= img.orig_base) image_mod.new_base + (vwt - img.orig_base) else vwt;
             // ValueWitness.def: 8 testigos requeridos y DESPUES
             // size (+0x40), stride (+0x48), flags (+0x50), extraInhabitants (+0x58).
-            if (vwt_new + 0x58 + 8 <= img.mem.len) {
+            if (vwt_new + 0x58 <= img.mem.len) {
                 size = std.mem.readInt(u64, img.mem[@intCast(vwt_new + 0x40)..][0..8], .little);
                 stride = std.mem.readInt(u64, img.mem[@intCast(vwt_new + 0x48)..][0..8], .little);
-                flags = std.mem.readInt(u64, img.mem[@intCast(vwt_new + 0x50)..][0..8], .little);
+                // Los flags son u32: leer u64 mezcla extraInhabitantCount.
+                flags = std.mem.readInt(u32, img.mem[@intCast(vwt_new + 0x50)..][0..4], .little);
             }
             if (dptr == e.value_ptr.*) n_ok += 1;
             try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line,
-                "0x{x}\t0x{x}\t0x{x}\t0x{x}\t{d}\t{d}\t0x{x}\t0x{x}\n", .{
+                "0x{x}\t0x{x}\t0x{x}\t0x{x}\t{d}\t{d}\t0x{x}\t0x{x}\t{s}\n", .{
                     e.value_ptr.*, ap, kind, dptr, size, stride, flags, vwt,
+                    if ((flags & 0x00400000) != 0) "SI" else "no",
                 }));
         }
         try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&line,

@@ -105,3 +105,58 @@ VWT, y por no contrastar con el fuente del tipo. El oráculo lo detectó.
 - META-05: **DEMONSTRATED como falsificación** — demuestra que el layout
   reportado en G08 era incorrecto. La validación *positiva* del layout de un
   tipo con campos queda **NOT_DEMONSTRATED**.
+
+---
+
+# Resolución del hallazgo (misma fecha, continuación)
+
+El informe anterior concluyó que `[-1]` «no es una VWT». **Eso era falso, y el
+error era mío**: volqué la VWT en `0x1000530f8` en lugar de `0x1000520f8`
+(una página de diferencia al convertir espacio guest → vm). En la dirección
+correcta sí hay una VWT con los 8 testigos apuntando a código.
+
+## Causa raíz real: el bit `Incomplete`
+
+`docs/sources/MetadataValues.h:167` (`TargetValueWitnessFlags`):
+
+```
+Incomplete = 0x00400000
+```
+
+Leído como u32 en `VWT + 0x50` (leerlo como u64 mezcla `extraInhabitantCount`):
+
+| tipo | fields | flags | incomplete | size | stride |
+|---|---:|---|---|---:|---:|
+| `ContentView` | 1 | `0x00010007` (alignMask 7, IsNonPOD) | **no** | 16 | 16 |
+| `DiagnosticsView` | 3 | `0x00400000` | **SI** | 0 | 0 |
+| `TrackMetadata` | 7 | `0x00400000` | **SI** | 0 | 0 |
+| `ProviderSnapshot` | 5 | `0x00400000` | **SI** | 0 | 0 |
+
+El número de campos se verificó en el **field descriptor** del artefacto
+(`descriptor+16` → `FieldDescriptor.NumFields`), no en el fuente: 7, 5, 3, 1.
+
+## Qué significa
+
+- La metadata **existe** y su cabecera es válida (kind, descriptor, VWT).
+- Para los tipos con `Incomplete`, `size`/`stride` son **placeholder**: el
+  runtime debe completar el layout. Devolverlos como `State = Complete` era una
+  invención mía, no un dato del artefacto.
+- `ContentView` sí está completa y su VWT es utilizable.
+
+## Corrección aplicada
+
+`metaPairs` omite las parejas con `Incomplete`; el stub responde `unreachable`.
+Resultado: los 4 accessors con metadata incompleta **fallan** y `ContentView`
+sigue devolviendo su metadata completa. Gate: `tools/metadata_gate.sh`.
+
+## Veredicto revisado
+
+| dimensión | estado |
+|---|---|
+| metadata presente con cabecera válida | **DEMONSTRATED** |
+| detección de metadata incompleta (bit ABI) | **DEMONSTRATED** |
+| devolver `Complete` solo si no está incompleta | **DEMONSTRATED** |
+| layout de un tipo con campos validado contra oráculo | **NOT_DEMONSTRATED** (requiere completar la metadata) |
+| completar metadata en runtime | **NOT_DEMONSTRATED** — siguiente bloqueo |
+
+El error de interpretación queda registrado; el de la página, también.

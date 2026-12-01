@@ -6,9 +6,9 @@ Rama `exp/abi-recovery`. Base `a67062e`.
 |---|---|---|
 | BASE-01 | **DEMONSTRATED** | HEADs reproducidos; los cuatro gates anteriores verdes antes y después. **Nota:** `ISyMusic` estaba en `4ecb409` y ahora está en `f374256` (commit de otro agente, `dirty=0`); no se tocó |
 | ISA-01 | **DEMONSTRATED** | `LDR (literal)` (0x581DFFE0 en `0x15a94`) en decoder/intérprete/WASM + 3 tests; `docs/ISA-01-REPORT.md` |
-| ACCESSOR-01 | **DEMONSTRATED** 4/5 ejecutados | `DiagnosticsView`, `ContainerState`, `ProviderSnapshot`, `TrackMetadata` devuelven `x0`/`x1=0`; `AppModel` (clase) bloqueado por layout de clase; `docs/ACCESSOR-01-REPORT.md` |
+| ACCESSOR-01 | **DEMONSTRATED** (cobertura) · 0/5 con metadata completa | 5/5 traducen; 4/5 llegan a la metadata, pero el artefacto la marca `Incomplete` y el shim ahora falla en vez de inventar `Complete`; `ContentView` (camino rápido) sí es completa 16/16; `docs/ACCESSOR-01-REPORT.md` |
 | ORACLE-01 | **DEMONSTRATED** | oráculo Swift 6.4 Linux ejecutable: `Empty 0/1/1`, `OneField 8/8/8`, `TwoFields 9/16/8`, `TrackMetadataLikeness 105/112/8`; `corpus/009_swift_layout_oracle/` |
-| META-05 | **DEMONSTRATED** (falsificación) | demuestra que el layout de G08 era falso: `ProviderSnapshot` tiene 5 campos; `stride=0` imposible; `[-1]` no es una VWT; `docs/META-05-ORACLE-REPORT.md`. Validación positiva de un tipo con campos: **NOT_DEMONSTRATED** |
+| META-05 | **DEMONSTRATED** | causa raíz: `Incomplete = 0x00400000` (`MetadataValues.h:167`); los tipos con ese bit tienen size/stride placeholder y el shim ya no los devuelve como Complete. Validación de layout de un tipo con campos: **NOT_DEMONSTRATED** (requiere completar la metadata) |
 | G07.4 | **NOT_DEMONSTRATED** | no se implementó resolución efectiva entre imágenes; sólo identificación (fase anterior) |
 | G07.5 | **NOT_DEMONSTRATED** | sin ejecución semántica externa |
 | G09+ | **DEMONSTRATED** parcial | el retorno de dos registros se preserva en rutas reales adicionales: los 4 accessors ejecutados devuelven `x0` y `x1=0` |
@@ -43,11 +43,10 @@ Rama `exp/abi-recovery`. Base `a67062e`.
 
 ## Próximo experimento falsable
 
-> Para un tipo con campos (p. ej. `TrackMetadata`), el address point real y su
-> VWT están en la imagen, y `size/stride/align` leídos allí coinciden con el
-> oráculo (105/112/8).
+> Completar la metadata de `TrackMetadata` es factible con los datos del
+> artefacto: el field descriptor da 7 campos y sus tipos, y el layout resultante
+> coincide con el oráculo (105/112/8, o el valor Darwin justificado).
 
-Falsación: si no existe en la imagen ningún par `(105,112)` consecutivo ni
-ninguna VWT con 8 testigos cuya primera entrada sea un puntero a código, el
-modelo «metadata estática completa» es falso para estos tipos y hay que pasar a
-metadata instanciada por el runtime.
+Falsación: si algún campo requiere metadata a su vez incompleta (recursión que no
+termina) o el field descriptor no basta para derivar offsets, la completitud no
+se puede lograr estáticamente y hay que declarar el límite.

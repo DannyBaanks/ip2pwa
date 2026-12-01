@@ -77,3 +77,37 @@ y, probablemente, inicialización en dos fases.
   layout, no de structs con campos.
 - La validación es de coherencia interna (mismo artefacto); falta el oráculo
   independiente de layout.
+
+---
+
+## Corrección tras META-05 (misma fecha)
+
+Lo anterior medía «el accessor devuelve `x0`/`x1`», no «la metadata es válida».
+
+Con el bit `Incomplete` ya identificado (`MetadataValues.h:167`), el estado real
+de los cinco callsites es:
+
+| # | contenedor | traduce | llega a la metadata | metadata utilizable |
+|---|---|---|---|---|
+| 1 | `DiagnosticsViewVMa` | sí | sí | **no** (Incomplete) |
+| 2 | `AppModelCMa` | sí | no (clase) | no |
+| 3 | `ContainerStateVMaTm` | sí | sí | **no** (Incomplete) |
+| 4 | `ProviderSnapshotVMaTm` | sí | sí | **no** (Incomplete) |
+| 5 | `TrackMetadataVMa` | sí | sí | **no** (Incomplete) |
+
+Y aparte, `ContentViewVMa` —que no es uno de los cinco porque no llama al
+runtime— sí devuelve metadata **completa** (`flags=0x00010007`, size 16,
+stride 16) por el camino rápido.
+
+Cobertura correcta:
+
+| dimensión | valor |
+|---|---|
+| callsites que llaman al runtime, traducidos | 5/5 |
+| con metadata devuelta y cabecera válida | 4/5 |
+| con metadata **completa** (State=Complete legítimo) | **0/5** |
+| accessor por camino rápido con metadata completa | 1 (`ContentView`) |
+
+El «4/5 ejecutados» anterior era por tanto **optimista**: los valores se
+devolvían, pero declararlos Complete los inventaba. Ahora esos 4 fallan de forma
+segura y el único caso completo es `ContentView`.

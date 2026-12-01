@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import { readZip, writeZip } from '../lib/zip.mjs';
 import { serializeIntegrity } from '../../../ipwa/runtime/manifest.js';
 import { stagePackage, tmpdir, WASM_ADD, WASM_SUB, WASM_IMPORT } from './helpers.mjs';
 
-const CLI = new URL('../ipwa.mjs', import.meta.url).pathname;
+const CLI = fileURLToPath(new URL('../ipwa.mjs', import.meta.url));
 const errCode = (fn) => { try { fn(); } catch (e) { return e.code; } return 'NO_ERROR'; };
 const errCodeAsync = async (fn) => { try { await fn(); } catch (e) { return e.code; } return 'NO_ERROR'; };
 

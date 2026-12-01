@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 // Differential test of the REAL package: the wasm bytes inside ISyMusic.ipwa (translated
 // from the IPA) vs the independent JS reference, on many random inputs, plus the legacy wasm
 // as a negative control. Needs a built package; skipped otherwise:
@@ -9,7 +10,7 @@ import { openPackage, sha256 } from '../lib/package.mjs';
 import { compileModule, instantiate } from '../../../ipwa/runtime/wasm-core.js';
 import { REFERENCES } from '../../../ipwa/runtime/ref-isywebkit.js';
 
-const PKG = process.env.IPWA_PKG || new URL('../../../.local/out/ISyMusic.ipwa', import.meta.url).pathname;
+const PKG = process.env.IPWA_PKG || fileURLToPath(new URL('../../../.local/out/ISyMusic.ipwa', import.meta.url));
 const skip = !fs.existsSync(PKG) && `no package at ${PKG} (build it first)`;
 const N = Number(process.env.IPWA_RANDOM_VECTORS || 20000);
 

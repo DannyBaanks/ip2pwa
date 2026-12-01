@@ -34,7 +34,7 @@ export const PIN = Object.freeze({
   legacyTranslatorCommit: '1ba3dc5d9030fd09d5affa4758182017fc519085',
 });
 
-const RUNTIME_FILES = ['boot.js', 'runtime.js', 'errors.js', 'strict-json.js', 'schema-lite.js', 'manifest-schema.js', 'manifest.js', 'bridge.js', 'wasm-host.js', 'wasm-worker.js', 'wasm-core.js', 'capabilities.js', 'audio.js', 'lifecycle.js', 'ref-isywebkit.js', 'sha256.js', 'panel.html', 'panel.js', 'panel.css'];
+const RUNTIME_FILES = ['boot.js', 'runtime.js', 'errors.js', 'strict-json.js', 'schema-lite.js', 'manifest-schema.js', 'manifest.js', 'bridge.js', 'wasm-host.js', 'wasm-worker.js', 'wasm-core.js', 'capabilities.js', 'audio.js', 'native-audio.js', 'lifecycle.js', 'ref-isywebkit.js', 'sha256.js', 'panel.html', 'panel.js', 'panel.css'];
 
 const I64 = (a) => a.map((name) => ({ name, type: 'i64' }));
 const PROBE_KAT = [

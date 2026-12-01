@@ -2,6 +2,7 @@
 // besides the service-worker shell list; see provenance/patches/). Everything here is
 // isolated: if the runtime fails, ISyMusic keeps working exactly as upstream.
 import { createRuntime } from './runtime.js';
+import { createNativeAudio } from './native-audio.js';
 
 const ROOT = new URL('../../', import.meta.url); // package root (web/ipwa-runtime/ → /)
 
@@ -70,6 +71,16 @@ function injectSettingsEntry(status) {
     lifecycle: rt.lifecycle && Object.freeze({ decisions: () => rt.lifecycle.state.decisions.slice(), mode: rt.lifecycle.getMode, policy: rt.lifecycle.getPolicy }),
   });
   Object.defineProperty(window, 'IPWA', { value: api, writable: false, configurable: false });
-  console.info(`[ipwa] runtime ${rt.version} · host=${rt.host.kind} · wasm verified ${verified}/${rt.wasm.modules.size} · isolation=${rt.wasm.isolation}`);
+
+  // Native DSP: the EQ and the orb only exist when the host really provides them.
+  // The flags are what features.js exposes to ISyMusic; the event tells an already
+  // rendered settings tab to re-evaluate. Nothing is enabled in a plain browser.
+  const nd = createNativeAudio({ bridge: rt.bridge, audio: rt.audio, resolved: rt.capabilities });
+  Object.defineProperty(window, 'IPWA_NATIVE_AUDIO', { value: nd, writable: false, configurable: false });
+  window.__IPWA_NATIVE_DSP = nd.eqAvailable();
+  window.__IPWA_NATIVE_SPECTRUM = nd.spectrumAvailable();
+  window.dispatchEvent(new CustomEvent('ipwa:capabilities', { detail: { eq: nd.eqAvailable(), spectrum: nd.spectrumAvailable() } }));
+
+  console.info(`[ipwa] runtime ${rt.version} · host=${rt.host.kind} · wasm verified ${verified}/${rt.wasm.modules.size} · isolation=${rt.wasm.isolation} · eq=${nd.eqAvailable() ? 'native' : 'off'} · spectrum=${nd.spectrumAvailable() ? 'native' : 'off'}`);
   injectSettingsEntry(`${rt.host.kind === 'native' ? 'host nativo' : 'navegador'} · WASM del IPA verificado ${verified}/${rt.wasm.modules.size}`);
 })();

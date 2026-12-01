@@ -1,4 +1,4 @@
-OK container+manifest+integrity  digest=aac71e58fc73c7eb530e9ad0695c6b48bc8a62604c47a252a8883b091b1bdcc8 (pinned: match)
+OK container+manifest+integrity  digest=61bb11de748049b991ee8301c41a9265037e8ee4d6c9b8d4a9e05d0f45dc72a0 (not pinned: integrity only, not authenticity)
 OK   kat isywebkit.should_relaunch_on_foreground declared=SEMANTICALLY_VERIFIED  effective=SEMANTICALLY_VERIFIED  4/4
 OK   kat isywebkit.ip2pwa_probe             declared=SEMANTICALLY_VERIFIED  effective=SEMANTICALLY_VERIFIED  15/15
 OK   kat isywebkit.ip2pwa_fold              declared=SEMANTICALLY_VERIFIED  effective=SEMANTICALLY_VERIFIED  8/8

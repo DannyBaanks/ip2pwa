@@ -61,8 +61,8 @@ At the time of writing the results were:
 
 | | value |
 |---|---|
-| package digest (sha256 of `integrity.sha256`) | `aac71e58fc73c7eb530e9ad0695c6b48bc8a62604c47a252a8883b091b1bdcc8` |
-| file sha256 | `17db66efc6181bffc5f7265d1c71a165be397aefa67073f81eda858f5c5d2b5c` |
+| package digest (sha256 of `integrity.sha256`) | `61bb11de748049b991ee8301c41a9265037e8ee4d6c9b8d4a9e05d0f45dc72a0` |
+| file sha256 | `ddcc0ebba178bf831e74b10d49907416b9bcf605aa8a0eabd0228beb64cdddd2` |
 | entries / bytes | 103 entries, 2 048 394 B (7.3 MB uncompressed) |
 | translator commit recorded | `17ccce9` (merge of this branch with the rewritten master `8c4c5b5`; zig 0.16.0; node 22.22.3) |
 | host source | `native/ios` at `465d008` (the package changes whenever tracked host files change) |

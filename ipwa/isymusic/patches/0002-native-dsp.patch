@@ -1,0 +1,224 @@
+diff --git a/web/app.js b/web/app.js
+index a460546..747227c 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -528,9 +528,17 @@ function positionState() {
+ 
+ // ---------------- UI del reproductor ----------------
+ const mini = $('#mini'), player = $('#player');
+-const orb = createOrbVisualizer({ player, audio, onNeedDSP: () => showDSPHelp(), live: () => dsp.route === 'dsp' });
+-// Sin DSP en la PWA no hay visualizador: el botón desaparece (el panel ya queda oculto sin analizador).
+-if (!FEATURES.dsp) player.querySelector('.orb-toggle')?.remove();
++const nativeAudio = () => window.IPWA_NATIVE_AUDIO || null;
++const orb = createOrbVisualizer({ player, audio, onNeedDSP: () => showDSPHelp(), live: () => dsp.route === 'dsp', native: nativeAudio });
++// Sin host nativo no hay espectro real: el botón se oculta (no se destruye, porque la
++// capacidad se resuelve de forma asíncrona y puede aparecer después del primer render).
++const orbButton = player.querySelector('.orb-toggle');
++if (!FEATURES.dsp && orbButton) orbButton.style.display = 'none';
++addEventListener('ipwa:capabilities', () => {
++  if (orbButton) orbButton.style.display = FEATURES.dsp ? '' : 'none';
++  try { orb.sync(); } catch {}
++  if (document.querySelector('#view')?.childElementCount) { try { render(true); } catch {} }
++});
+ function showDSPHelp() {
+   const m = document.createElement('div'); m.className = 'menu';
+   m.innerHTML = `<div><div class="mh"><div><b>El visualizador necesita Modo DSP</b><span>Analiza graves, medios y agudos del audio real.</span></div></div>
+@@ -794,6 +802,20 @@ document.addEventListener('click', async (e) => {
+     enrichPause: () => { E.paused = !E.paused; if (!E.paused) runEnrich(); saveEnrich(); render(true); },
+     enrichCancel: () => { E.queue = []; E.ctrl?.abort(); saveEnrich(); render(true); },
+     review: showReview,
++    nativeLoad: async () => {
++      const nd = nativeAudio(); if (!nd) return toast('Sin host nativo');
++      try {
++        const s = await nd.pickAndLoad();
++        if (EQS.on) { await nd.enableEq(true); await nd.setEq(EQS.gains, EQS.preamp); }
++        await nd.play();
++        toast(`Motor nativo · ${s.name || 'cargado'}`);
++      } catch (e) { toast(`Motor nativo: ${e.code || e.message || e}`); }
++      render(true);
++    },
++    nativePlay: async () => { try { await nativeAudio()?.play(); } catch (e) { toast(`Motor nativo: ${e.code || e.message || e}`); } render(true); },
++    nativePause: async () => { try { await nativeAudio()?.pause(); } catch (e) { toast(`Motor nativo: ${e.code || e.message || e}`); } render(true); },
++    nativeStop: async () => { try { await nativeAudio()?.stop(); } catch (e) { toast(`Motor nativo: ${e.code || e.message || e}`); } render(true); },
++    nativeSeek: async () => { const nd = nativeAudio(); try { await nd?.seek(((nd?.status() || {}).position || 0) + 10); } catch (e) { toast(`Motor nativo: ${e.code || e.message || e}`); } render(true); },
+     eqToggle: async () => {
+       EQS.on = !EQS.on; await saveEQ();
+       if (EQS.on) enableDSP(); else disableDSP();
+@@ -1030,9 +1052,22 @@ const dsp = createDspRoute({
+   },
+   onChange: () => orb.sync(),
+ });
+-function enableDSP() { if (!FEATURES.dsp) return; dsp.enable(); applyEQ(); }
+-function disableDSP() { orb.detach(); dsp.disable(); filters = pre = null; }
++// IPWA: con host nativo el ecualizador es AVAudioUnitEQ y la reproducción es del motor
++// Swift. Nunca se enciende Web Audio en ese caso: no hay segunda ruta de audio.
++function enableDSP() {
++  const nd = nativeAudio();
++  if (nd && nd.eqAvailable()) { nd.enableEq(true).catch((e) => toast(`EQ nativo: ${e.code || e.message || e}`)); applyEQ(); return; }
++  if (!FEATURES.dsp) return;
++  dsp.enable(); applyEQ();
++}
++function disableDSP() {
++  const nd = nativeAudio();
++  if (nd && nd.eqAvailable()) { nd.enableEq(false).catch((e) => toast(`EQ nativo: ${e.code || e.message || e}`)); return; }
++  orb.detach(); dsp.disable(); filters = pre = null;
++}
+ function applyEQ() {
++  const nd = nativeAudio();
++  if (nd && nd.eqAvailable()) { nd.setEq(EQS.gains, EQS.preamp).catch((e) => toast(`EQ nativo: ${e.code || e.message || e}`)); return; }
+   if (!pre || !filters) return;
+   pre.gain.value = Math.pow(10, EQS.preamp / 20);
+   filters.forEach((b, i) => { b.gain.value = EQS.gains[i]; });
+@@ -1040,14 +1075,28 @@ function applyEQ() {
+ const saveEQ = () => db.put('kv', { on: EQS.on, gains: EQS.gains, preamp: EQS.preamp, preset: EQS.preset }, 'eq');
+ function eqHTML() {
+   const lab = (f) => f >= 1000 ? f / 1000 + 'k' : f;
+-  return `<div class="gtitle">Ecualizador</div><div class="group">
+-    <button class="it" data-act="eqToggle"><b>Modo DSP (experimental)</b><span>${EQS.on ? 'Activado' : 'Desactivado'}</span></button>
++  const nd = nativeAudio();
++  const native = !!(nd && nd.eqAvailable());
++  const st = native ? nd.status() : null;
++  return `<div class="gtitle">Ecualizador${native ? ' · nativo (AVAudioUnitEQ)' : ''}</div><div class="group">
++    <button class="it" data-act="eqToggle"><b>${native ? 'Ecualizador nativo' : 'Modo DSP (experimental)'}</b><span>${EQS.on ? 'Activado' : 'Desactivado'}</span></button>
++    ${native ? `<div class="it" style="display:block">
++      <div style="font-size:13px;color:var(--tx2);margin-bottom:10px">Motor: ${st.owner === 'native' ? 'nativo' : 'página'} · ${esc(String(st.state || 'idle'))}${st.name ? ' · ' + esc(st.name) : ''}</div>
++      <div style="display:flex;flex-wrap:wrap;gap:8px">
++        <button class="btn" data-act="nativeLoad">Elegir archivo y cargar</button>
++        <button class="btn" data-act="nativePlay">Reproducir</button>
++        <button class="btn" data-act="nativePause">Pausar</button>
++        <button class="btn" data-act="nativeStop">Detener</button>
++        <button class="btn" data-act="nativeSeek">+10 s</button>
++      </div>
++      <div style="font-size:12px;color:var(--tx3);margin-top:10px">El motor nativo recibe el archivo del selector del sistema: Swift no puede leer el OPFS de la página.</div>
++    </div>` : ''}
+     ${EQS.on ? `<div class="it" style="display:block">
+       <div class="chips" style="margin:0 0 14px">${Object.keys(PRESETS).map((k) => `<button class="chip ${EQS.preset === k ? 'on' : ''}" data-eqp="${k}">${k}</button>`).join('')}</div>
+       <div class="eqgrid">${BANDS.map((f, i) => `<label><span class="db">${EQS.gains[i] > 0 ? '+' : ''}${EQS.gains[i]}</span><input type="range" min="-12" max="12" step="1" value="${EQS.gains[i]}" data-eqb="${i}" orient="vertical"><span>${lab(f)}</span></label>`).join('')}</div>
+       <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--tx2)">Preamp <input type="range" min="-12" max="6" step="1" value="${EQS.preamp}" data-eqpre style="flex:1"><span class="db">${EQS.preamp} dB</span></div>
+     </div>` : ''}
+-    <div class="it" style="display:block;color:var(--tx2);font-size:13px">Solo afecta a ISyMusic, sin internet. En segundo plano o con la pantalla bloqueada la música sigue sin ecualizar; el ecualizador vuelve al regresar a la app.</div>
++    <div class="it" style="display:block;color:var(--tx2);font-size:13px">${native ? 'AVAudioUnitEQ del host IPWA: sigue sonando —y ecualizando— en segundo plano y con la pantalla bloqueada.' : 'Solo afecta a ISyMusic, sin internet. En segundo plano o con la pantalla bloqueada la música sigue sin ecualizar; el ecualizador vuelve al regresar a la app.'}</div>
+   </div>`;
+ }
+ document.addEventListener('input', (e) => {
+diff --git a/web/features.js b/web/features.js
+index d763b6b..4d40ce6 100644
+--- a/web/features.js
++++ b/web/features.js
+@@ -1,6 +1,12 @@
+ // Capacidades que se pueden retirar de la PWA sin borrar código ni ajustes guardados.
+-// dsp: ecualizador + visualizador (Web Audio). Retirado el 2026-11-30: en iPhone, al salir y volver
+-// a la app el audio se trababa/repetía. Queda para la integración nativa (isymusic.ipa).
+-// Con dsp=false no se crea ningún AudioContext y la reproducción es siempre el <audio> directo;
+-// la preferencia 'eq' guardada en IndexedDB se conserva intacta para cuando vuelva.
+-export const FEATURES = Object.freeze({ dsp: false });
++// dsp: ecualizador + visualizador. Retirado el 2026-11-30: en iPhone, al salir y volver
++// a la app el audio se trababa/repetía. Vuelve SOLO a través del host nativo (IPWA): el
++// adaptador Swift (AVAudioUnitEQ + analizador vDSP) es el único dueño del audio y del
++// espectro. Con dsp=false no se crea ningún AudioContext y la reproducción es siempre el
++// <audio> directo; la preferencia 'eq' guardada en IndexedDB se conserva intacta.
++// IPWA: el valor es dinámico a propósito — boot.js lo pone a true cuando el host declara
++// audio.equalizer/audio.spectrum como swift-*, y la PWA convencional lo deja en false.
++export const FEATURES = Object.freeze({
++  get dsp() { return globalThis.__IPWA_NATIVE_DSP === true; },
++  get spectrum() { return globalThis.__IPWA_NATIVE_SPECTRUM === true; },
++});
+diff --git a/web/orb.js b/web/orb.js
+index 1f81f46..14b8ee9 100644
+--- a/web/orb.js
++++ b/web/orb.js
+@@ -44,13 +44,18 @@ const PREF = 'isymusic.orb';
+ const readPref = () => { try { return localStorage.getItem(PREF) === '1'; } catch { return false; } };
+ const writePref = (v) => { try { localStorage.setItem(PREF, v ? '1' : '0'); } catch {} };
+ 
+-export function createOrbVisualizer({ player, audio, onNeedDSP = () => {}, clock = () => performance.now(), live = () => true }) {
++export function createOrbVisualizer({ player, audio, onNeedDSP = () => {}, clock = () => performance.now(), live = () => true, native = () => null }) {
+   const button = player.querySelector('.orb-toggle');
+   const panel = player.querySelector('.p-orb');
+   const ball = panel.querySelector('.orb-ball');
+   const halo = panel.querySelector('.orb-halo');
+   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+   let analyser = null, context = null, bins = null, reader = null, frame = null, enabled = readPref(), last = 0;
++  // IPWA: fuente alternativa de espectro. El host calcula la FFT (vDSP) y la entrega ya
++  // normalizada; aquí no se crea ningún AudioContext ni se toca la ruta de audio.
++  const nd = () => { try { return native(); } catch { return null; } };
++  const nativeAvailable = () => { const n = nd(); return !!(n && n.spectrumAvailable()); };
++  const nativeLive = () => { const n = nd(); return !!(n && n.spectrumAvailable() && n.owning()); };
+   const raw = { bass: 0, mid: 0, high: 0 }, energy = { bass: 0, mid: 0, high: 0 };
+   const stats = { samples: 0, workMs: 0, maxWorkMs: 0, since: 0 };
+ 
+@@ -61,10 +66,12 @@ export function createOrbVisualizer({ player, audio, onNeedDSP = () => {}, clock
+     if (halo) halo.style.setProperty('--orb-high', energy.high.toFixed(3));
+   }
+   function allowed() {
+-    return orbCanAnimate({ enabled: enabled && !!analyser, visible: !document.hidden,
+-      playing: !audio.paused && !audio.ended && !audio.seeking,
++    // Con motor nativo el <audio> de la página está en pausa a propósito (single owner):
++    // el estado de reproducción lo manda el host, no el elemento.
++    return orbCanAnimate({ enabled: enabled && (!!analyser || nativeLive()), visible: !document.hidden,
++      playing: nativeLive() ? true : (!audio.paused && !audio.ended && !audio.seeking),
+       open: player.classList.contains('open'), reduced: motion.matches,
+-      running: context?.state === 'running' && live() }); // live: el audio audible pasa por el grafo
++      running: nativeLive() ? true : (context?.state === 'running' && live()) }); // live: el audio audible pasa por el grafo
+   }
+   function stop() {
+     if (frame !== null) cancelAnimationFrame(frame);
+@@ -80,8 +87,13 @@ export function createOrbVisualizer({ player, audio, onNeedDSP = () => {}, clock
+     if (dueFrame(now, last)) {
+       last = now;
+       const t0 = clock();
+-      analyser.getByteFrequencyData(bins);
+-      reader.read(bins, raw);
++      if (analyser) {
++        analyser.getByteFrequencyData(bins);
++        reader.read(bins, raw);
++      } else {
++        const s = (nd() && nd().read && nd().read()) || { bass: 0, mid: 0, high: 0 };
++        raw.bass = s.bass; raw.mid = s.mid; raw.high = s.high;
++      }
+       energy.bass = smooth(energy.bass, raw.bass); energy.mid = smooth(energy.mid, raw.mid); energy.high = smooth(energy.high, raw.high);
+       paint();
+       const w = clock() - t0; stats.samples++; stats.workMs += w; if (w > stats.maxWorkMs) stats.maxWorkMs = w;
+@@ -89,8 +101,8 @@ export function createOrbVisualizer({ player, audio, onNeedDSP = () => {}, clock
+     frame = requestAnimationFrame(draw);
+   }
+   function sync() {
+-    const dsp = !!analyser;
+-    const showing = enabled && dsp;
++    const dsp = !!analyser || nativeAvailable();
++    const showing = enabled && (!!analyser || nativeLive());
+     button.disabled = false;
+     button.innerHTML = showing ? `${ICON_COVER}<span>Portada</span>` : `${ICON_ORB}<span>Visualizador</span>`;
+     button.setAttribute('aria-pressed', String(showing));
+@@ -98,11 +110,15 @@ export function createOrbVisualizer({ player, audio, onNeedDSP = () => {}, clock
+     button.classList.toggle('needs-dsp', !dsp);
+     panel.hidden = !showing;
+     player.classList.toggle('orb-on', showing);
+-    if (allowed()) { if (frame === null) { panel.classList.add('live'); frame = requestAnimationFrame(draw); } }
+-    else stop();
++    if (allowed()) {
++      // El muestreo nativo corre solo mientras hay animación; en segundo plano se apaga
++      // solo (visibilidad) sin tocar el motor de audio ni el ecualizador.
++      nd()?.startSpectrum?.();
++      if (frame === null) { panel.classList.add('live'); frame = requestAnimationFrame(draw); }
++    } else { nd()?.stopSpectrum?.(); stop(); }
+   }
+   button.addEventListener('click', () => {
+-    if (!analyser) return onNeedDSP();
++    if (!analyser && !nativeAvailable()) return onNeedDSP();
+     enabled = !enabled; writePref(enabled); sync();
+   });
+   for (const event of ['play', 'playing', 'pause', 'ended', 'seeking', 'seeked', 'emptied']) audio.addEventListener(event, sync);
+diff --git a/web/sw.js b/web/sw.js
+index 7ed4b5e..e3cf882 100644
+--- a/web/sw.js
++++ b/web/sw.js
+@@ -19,7 +19,7 @@ const P = 'isymusic-shell-';
+ const V = BUILD.cache;
+ // IPWA: the ipwa-runtime/ entries were added by ip2pwa ipwa/isymusic/patches/0001-ipwa-boot.patch
+ const SHELL = ['index.html', 'app.css', 'app.js', 'build-info.js', 'build.json', 'db.js', 'meta.js', 'enrich.js', 'discovery.js', 'orb.js', 'dsp-route.js', 'features.js', 'viewport.js', 'playback.js', 'mb-cache.js', 'update.js', 'importer.js', 'tag-write.js', 'ipa-link.js', 'longpress.js', 'queue-ops.js', 'dupes.js', 'manifest.webmanifest', 'guia-discovery.html', 'guide/discovery-conectar.png', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+-  'ipwa-runtime/boot.js', 'ipwa-runtime/runtime.js', 'ipwa-runtime/errors.js', 'ipwa-runtime/strict-json.js', 'ipwa-runtime/schema-lite.js', 'ipwa-runtime/manifest-schema.js', 'ipwa-runtime/manifest.js', 'ipwa-runtime/bridge.js', 'ipwa-runtime/wasm-host.js', 'ipwa-runtime/wasm-worker.js', 'ipwa-runtime/wasm-core.js', 'ipwa-runtime/capabilities.js', 'ipwa-runtime/audio.js', 'ipwa-runtime/lifecycle.js', 'ipwa-runtime/ref-isywebkit.js', 'ipwa-runtime/sha256.js', 'ipwa-runtime/panel.html', 'ipwa-runtime/panel.js', 'ipwa-runtime/panel.css'];
++  'ipwa-runtime/boot.js', 'ipwa-runtime/native-audio.js', 'ipwa-runtime/runtime.js', 'ipwa-runtime/errors.js', 'ipwa-runtime/strict-json.js', 'ipwa-runtime/schema-lite.js', 'ipwa-runtime/manifest-schema.js', 'ipwa-runtime/manifest.js', 'ipwa-runtime/bridge.js', 'ipwa-runtime/wasm-host.js', 'ipwa-runtime/wasm-worker.js', 'ipwa-runtime/wasm-core.js', 'ipwa-runtime/capabilities.js', 'ipwa-runtime/audio.js', 'ipwa-runtime/lifecycle.js', 'ipwa-runtime/ref-isywebkit.js', 'ipwa-runtime/sha256.js', 'ipwa-runtime/panel.html', 'ipwa-runtime/panel.js', 'ipwa-runtime/panel.css'];
+ const SCOPE = new URL(self.registration.scope);
+ const inScope = (u) => u.origin === SCOPE.origin && u.pathname.startsWith(SCOPE.pathname);
+ const LEGACY = /^isymusic-shell-v\d+$/;

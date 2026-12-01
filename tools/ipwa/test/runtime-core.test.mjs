@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { sha256HexSync } from '../../../ipwa/runtime/sha256.js';
 import { parseStrictJSON } from '../../../ipwa/runtime/strict-json.js';
 import { validateSchema } from '../../../ipwa/runtime/schema-lite.js';
@@ -79,7 +80,7 @@ test('two independent reference transcriptions (JS, Python) agree on 3000 random
   for (let i = 0; i < 1500; i++) { const a = g.next().value, b = g.next().value, c = g.next().value >> BigInt(i % 50); lines.push(`probe ${a} ${b} ${c}`); want.push(String(probe(a, b, c))); }
   for (let i = 0; i < 1496; i++) { const a = g.next().value, b = g.next().value; lines.push(`fold ${a} ${b}`); want.push(String(fold(a, b))); }
   for (const [p, w] of [[0n, 0n], [0n, 1n], [1n, 0n], [1n, 1n]]) { lines.push(`relaunch ${p} ${w}`); want.push(String(shouldRelaunchOnForeground(p, w))); }
-  const r = spawnSync('python3', [new URL('../ref/isywebkit_core_ref.py', import.meta.url).pathname, '--batch'], { input: lines.join('\n') + '\n', encoding: 'utf8' });
+  const r = spawnSync('python3', [fileURLToPath(new URL('../ref/isywebkit_core_ref.py', import.meta.url)), '--batch'], { input: lines.join('\n') + '\n', encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const got = r.stdout.trim().split('\n');
   const diff = want.findIndex((w, i) => w !== got[i]);

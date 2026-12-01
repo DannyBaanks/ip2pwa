@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 // The Swift host cannot be compiled in this environment (no swiftc). These tests do not
 // prove the Swift is correct; they only prove that its compiled-in allowlists, error codes,
 // event names/payload keys and limits match the JSON contract and the JS runtime, so drift
@@ -63,6 +64,6 @@ test('EQ: Swift accepted ranges match the contract band schema', () => {
 });
 
 test('generated JSON Schemas are in sync with the runtime schema (gen-schema --check)', () => {
-  const r = spawnSync(process.execPath, [new URL('tools/ipwa/gen-schema.mjs', root).pathname, '--check'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('tools/ipwa/gen-schema.mjs', root)), '--check'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
 });

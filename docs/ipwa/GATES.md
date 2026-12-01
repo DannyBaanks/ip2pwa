@@ -22,8 +22,8 @@ Labels:
 
 Package under test:
 
-- `ISyMusic.ipwa`, digest `aac71e58…dcc8`;
-- file `17db66ef…2b5c`.
+- `ISyMusic.ipwa`, digest `61bb11de…72a0`;
+- file `ddcc0ebb…ddd2`.
 
 The iOS host results come from the `ios-host` CI job, which bundles the package built by
 the `ipwa` job of the same run. That package is byte-identical to this one (asserted in CI).

@@ -26,7 +26,7 @@ public final class SpectrumAnalyzer: @unchecked Sendable {
         window = w
         // Coherent gain measured from the actual window instead of assuming a formula for
         // vDSP_HANN_NORM: a full-scale sine centred on a bin then reads 0 dBFS. Mirrored and
-        // executed in fixtures/dsp/eq-reference.mjs (spectrumReference).
+        // executed in fixtures/dsp/eq-reference.mjs (spectrumDb / spectrumBins).
         var mean: Float = 0
         vDSP_meanv(w, 1, &mean, vDSP_Length(fftSize))
         powerScale = 1 / (Float(fftSize) * mean * Float(fftSize) * mean)
@@ -38,40 +38,46 @@ public final class SpectrumAnalyzer: @unchecked Sendable {
     public func push(_ buffer: AVAudioPCMBuffer) {
         guard let ch = buffer.floatChannelData, Int(buffer.frameLength) >= n else { return }
         var frame = [Float](repeating: 0, count: n)
-        // mono mix of the first two channels
-        let channels = Int(buffer.format.channelCount)
-        if channels >= 2 {
-            vDSP_vadd(ch[0], 1, ch[1], 1, &frame, 1, vDSP_Length(n))
-            var half: Float = 0.5
-            vDSP_vsmul(frame, 1, &half, &frame, 1, vDSP_Length(n))
-        } else {
-            frame.withUnsafeMutableBufferPointer { $0.baseAddress!.update(from: ch[0], count: n) }
+        var mags = [Float](repeating: 0, count: n / 2)
+        let count = vDSP_Length(n), half = vDSP_Length(n / 2)
+        // In-place vDSP ops take the same pointer as input and output (one exclusive access).
+        frame.withUnsafeMutableBufferPointer { fb in
+            let f = fb.baseAddress!
+            // mono mix of the first two channels
+            if Int(buffer.format.channelCount) >= 2 {
+                vDSP_vadd(ch[0], 1, ch[1], 1, f, 1, count)
+                var k: Float = 0.5
+                vDSP_vsmul(f, 1, &k, f, 1, count)
+            } else {
+                f.update(from: ch[0], count: n)
+            }
+            window.withUnsafeBufferPointer { wb in vDSP_vmul(f, 1, wb.baseAddress!, 1, f, 1, count) }
         }
-        vDSP_vmul(frame, 1, window, 1, &frame, 1, vDSP_Length(n))
-
         var real = [Float](repeating: 0, count: n / 2)
         var imag = [Float](repeating: 0, count: n / 2)
-        var mags = [Float](repeating: 0, count: n / 2)
         real.withUnsafeMutableBufferPointer { rp in
             imag.withUnsafeMutableBufferPointer { ip in
                 var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
                 frame.withUnsafeBufferPointer { fp in
                     fp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) {
-                        vDSP_ctoz($0, 2, &split, 1, vDSP_Length(n / 2))
+                        vDSP_ctoz($0, 2, &split, 1, half)
                     }
                 }
                 vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
-                vDSP_zvmags(&split, 1, &mags, 1, vDSP_Length(n / 2))
+                mags.withUnsafeMutableBufferPointer { mb in vDSP_zvmags(&split, 1, mb.baseAddress!, 1, half) }
             }
         }
         // power → dBFS. zrip returns 2×DFT, so a sine of amplitude A centred on bin k gives
         // |X_k| = A·N·cg (cg = window mean); powerScale = 1/(N·cg)² maps A = 1 to 0 dBFS.
-        var scale = powerScale
-        vDSP_vsmul(mags, 1, &scale, &mags, 1, vDSP_Length(n / 2))
-        var floor: Float = 1e-12
-        vDSP_vthr(mags, 1, &floor, &mags, 1, vDSP_Length(n / 2))
-        var one: Float = 1
-        vDSP_vdbcon(mags, 1, &one, &mags, 1, vDSP_Length(n / 2), 0)
+        mags.withUnsafeMutableBufferPointer { mb in
+            let m = mb.baseAddress!
+            var scale = powerScale
+            vDSP_vsmul(m, 1, &scale, m, 1, half)
+            var floor: Float = 1e-12
+            vDSP_vthr(m, 1, &floor, m, 1, half)
+            var one: Float = 1
+            vDSP_vdbcon(m, 1, &one, m, 1, half, 0)
+        }
 
         lock.lock()
         magnitudesDb = mags

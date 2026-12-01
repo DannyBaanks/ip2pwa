@@ -14,6 +14,7 @@ public final class IPWAWebViewController: UIViewController, WKNavigationDelegate
     private var webView: WKWebView!
     private var bridge: IPWABridge!
     private var audio: AudioEngineCapability?
+    private var files: FilesImportCapability?
 
     public init(package: IPWAPackage) {
         self.package = package
@@ -41,6 +42,7 @@ public final class IPWAWebViewController: UIViewController, WKNavigationDelegate
             self?.bridge?.emit(cap: cap, event: event, data: data)
         }
         if let files = try? FilesImportCapability(presenter: self) {
+            self.files = files
             let audio = AudioEngineCapability(files: files, emit: emitter)
             self.audio = audio
             caps += [files, audio, EqualizerCapability(audio: audio), SpectrumCapability(audio: audio)]
@@ -49,6 +51,18 @@ public final class IPWAWebViewController: UIViewController, WKNavigationDelegate
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         bridge = IPWABridge(capabilities: caps, hostVersion: version)
         bridge.attach(to: webView)
+    }
+
+    /// The web content, for the host app (e.g. its DEBUG self-test). Never handed to the page.
+    public var contentWebView: WKWebView { loadViewIfNeeded(); return webView }
+
+    /// Imports a file the user opened in this app from outside it ("Open in…"). Returns the
+    /// token record the page would get from files.import.pick. See FilesImportCapability.
+    @discardableResult
+    public func importUserFile(at url: URL) throws -> [String: Any] {
+        if webView == nil { loadViewIfNeeded() }
+        guard let files else { throw IPWAError(.capabilityUnavailable, "files.import unavailable") }
+        return try files.importUserFile(at: url)
     }
 
     public override func viewDidLoad() {

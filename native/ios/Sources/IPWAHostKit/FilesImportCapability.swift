@@ -43,17 +43,7 @@ public final class FilesImportCapability: NSObject, IPWACapability, UIDocumentPi
             guard try args.string("kind", maxLength: 8) == "audio" else { throw IPWAError(.invalidArgs, "kind must be audio") }
             let multiple = args.raw["multiple"] == nil ? false : try args.bool("multiple")
             let picked = try await present(multiple: multiple)
-            var imports: [[String: Any]] = []
-            for src in picked.prefix(64) {
-                let token = "imp_" + Self.randomToken()
-                let dst = dir.appendingPathComponent(token, isDirectory: false).appendingPathExtension(src.pathExtension.prefix(8).description)
-                try FileManager.default.copyItem(at: src, to: dst)
-                let data = try Data(contentsOf: dst, options: .mappedIfSafe)
-                let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                tokens[token] = dst
-                imports.append(["token": token, "name": String(src.lastPathComponent.prefix(256)), "size": data.count, "sha256": hash])
-            }
-            return ["imports": imports]
+            return ["imports": try picked.prefix(64).map { try adopt($0) }]
         case "release":
             try args.only(["token"])
             let t = try args.string("token", maxLength: 80, pattern: BridgeContractV1.tokenPattern)!
@@ -63,6 +53,30 @@ public final class FilesImportCapability: NSObject, IPWACapability, UIDocumentPi
         default:
             throw IPWAError(.methodDenied, "files.import.\(method)")
         }
+    }
+
+    /// Host-side import of a file the USER chose outside the picker (e.g. "Open in…" from
+    /// the Files app, handled by the app's onOpenURL). Same path as `pick`: copy into the
+    /// sandbox, hash, opaque token. Not reachable from the page: it is not in the contract.
+    @discardableResult
+    public func importUserFile(at src: URL) throws -> [String: Any] {
+        let scoped = src.startAccessingSecurityScopedResource()
+        defer { if scoped { src.stopAccessingSecurityScopedResource() } }
+        return try adopt(src)
+    }
+
+    private func adopt(_ src: URL) throws -> [String: Any] {
+        let token = "imp_" + Self.randomToken()
+        var dst = dir.appendingPathComponent(token, isDirectory: false)
+        let ext = String(src.pathExtension.prefix(8))
+        if !ext.isEmpty { dst.appendPathExtension(ext) }
+        do { try FileManager.default.copyItem(at: src, to: dst) } catch {
+            throw IPWAError(.nativeFailure, "could not copy the selected file")
+        }
+        let data = try Data(contentsOf: dst, options: .mappedIfSafe)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        tokens[token] = dst
+        return ["token": token, "name": String(src.lastPathComponent.prefix(256)), "size": data.count, "sha256": hash]
     }
 
     private func present(multiple: Bool) async throws -> [URL] {

@@ -1,11 +1,12 @@
 // swift-tools-version:5.9
-// IPWA iOS host — SOURCE ONLY. Status: CODE_WRITTEN, never compiled (no Swift/Xcode
-// toolchain was available when this was written). See native/ios/README.md.
+// IPWA iOS host. Built and tested on GitHub's macOS runners (.github/workflows/ios.yml):
+// `swift build`/`swift test` on macOS, package tests and the app in the iOS Simulator.
+// See native/ios/README.md for what that does and does not demonstrate.
 import PackageDescription
 
 let package = Package(
     name: "IPWAHost",
-    platforms: [.iOS(.v16)],
+    platforms: [.iOS(.v16), .macOS(.v13)], // macOS only so IPWACore tests run with `swift test`
     products: [
         .library(name: "IPWAHostKit", targets: ["IPWAHostKit"]),
         .library(name: "IPWACore", targets: ["IPWACore"]),

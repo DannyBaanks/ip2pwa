@@ -28,6 +28,7 @@ public final class IPWAPackage: @unchecked Sendable {
         // 1. every listed file matches
         for (path, want) in integrity {
             let url = try Self.resolve(path, under: self.root)
+            guard FileManager.default.fileExists(atPath: url.path) else { throw IPWAError(.missing, "\(path) is listed but missing") }
             let got = Self.hex(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe)))
             if got != want { throw IPWAError(.integrity, "\(path): sha256 mismatch") }
         }

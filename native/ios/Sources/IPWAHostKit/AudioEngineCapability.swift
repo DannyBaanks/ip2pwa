@@ -56,13 +56,25 @@ public final class AudioEngineCapability: IPWACapability {
         engine.connect(player, to: eq, format: nil)
         engine.connect(eq, to: engine.mainMixerNode, format: nil)
         eq.bypass = true
+        installTapIfPossible()
+        observe()
+        configureRemoteCommands()
+    }
+
+    private var tapInstalled = false
+
+    /// The spectrum tap needs a real output format. With no output device the mixer reports
+    /// 0 Hz / 0 channels and installTap would raise an Objective-C exception, so the tap is
+    /// installed lazily (here at init if possible, otherwise once the engine has started).
+    private func installTapIfPossible() {
+        guard !tapInstalled else { return }
         let fmt = engine.mainMixerNode.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return }
         let analyzer = self.analyzer
         engine.mainMixerNode.installTap(onBus: 0, bufferSize: 2048, format: fmt) { buffer, _ in
             analyzer.push(buffer) // audio thread; analyzer is lock-protected
         }
-        observe()
-        configureRemoteCommands()
+        tapInstalled = true
     }
 
     // MARK: IPWACapability
@@ -127,6 +139,7 @@ public final class AudioEngineCapability: IPWACapability {
             engine.prepare()
             do { try engine.start() } catch { state = .error; throw IPWAError(.nativeFailure, "AVAudioEngine failed to start: \(error.localizedDescription)") }
         }
+        installTapIfPossible()
         if state == .stopped { try schedule(from: 0) }
         player.play()
         state = .playing

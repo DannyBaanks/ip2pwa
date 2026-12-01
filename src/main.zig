@@ -450,6 +450,41 @@ pub fn main(init: std.process.Init) !void {
     }
 
 
+    if (std.mem.eql(u8, cmd, "fields")) {
+        if (args.len < 3) {
+            try ctx.stdout.writeStreamingAll(io, usage);
+            return;
+        }
+        var want: []const u8 = "";
+        var ai: usize = 3;
+        while (ai + 1 < args.len) : (ai += 1) {
+            if (std.mem.eql(u8, args[ai], "--sym")) want = args[ai + 1];
+        }
+        const thin = try loadThinFromAny(ctx, args[2]);
+        var parsed = try parser.parseInspect(ctx.alloc, thin);
+        defer parsed.deinit();
+        const img = try image_mod.load(ctx.alloc, &parsed, true);
+        const list = try swiftmeta.types(ctx.alloc, &parsed, &img);
+        var b: [512]u8 = undefined;
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            "# tipo\tcampo\ttipo_manglado\tflags\n", .{}));
+        var n_types: usize = 0;
+        var n_fields: usize = 0;
+        for (list) |t| {
+            if (want.len > 0 and std.mem.indexOf(u8, t.name, want) == null) continue;
+            const fd = (try swiftmeta.fields(ctx.alloc, &img, t.desc_addr, t.kind)) orelse continue;
+            n_types += 1;
+            for (fd.fields) |f| {
+                n_fields += 1;
+                try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+                    "{s}\t{s}\t{s}\t0x{x}\n", .{ t.name, f.name, f.type_name, f.flags }));
+            }
+        }
+        try ctx.stdout.writeStreamingAll(io, try std.fmt.bufPrint(&b,
+            "# tipos_con_field_descriptor={d} campos={d}\n# nota: el FieldRecord no contiene offsets; size/stride viven en la VWT (runtime).\n", .{ n_types, n_fields }));
+        return;
+    }
+
     if (std.mem.eql(u8, cmd, "needs")) {
         const pair = try requirePathAndSym(ctx, args);
         var lp = try loadProgram(ctx, pair.path, pair.sym, args);

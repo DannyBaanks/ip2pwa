@@ -335,3 +335,69 @@ test "findAccessor matches <len><name> followed by a kind letter" {
     // unknown type
     try std.testing.expectEqual(@as(?u64, null), findAccessor(&entries, "$s3Foo3BarV"));
 }
+
+/// Un campo de un tipo nominal, tal como lo declara el artefacto.
+/// El FieldRecord NO trae offsets: sólo identidad de tipo y nombre.
+pub const Field = struct {
+    name: []const u8,
+    type_name: []const u8,
+    flags: u32,
+};
+
+/// Descriptor de campos de un tipo: sólo nombres e identidad de tipo.
+/// ABI: {relName, relSuper, u16 Kind, u16 RecordSize, u32 NumFields}
+/// FieldRecord: {Flags, relMangledTypeName, relFieldName}  (RecordSize = 12)
+pub const FieldDescriptor = struct {
+    addr: u64,
+    num_fields: u32,
+    record_size: u32,
+    fields: []Field,
+};
+
+/// Lee el FieldDescriptor de un descriptor de tipo ya resuelto.
+pub fn fields(
+    alloc: std.mem.Allocator,
+    img: *const image_mod.Layout,
+    desc_addr: u64,
+    kind: u8,
+) !?FieldDescriptor {
+    // Sólo los tipos nominales con cuerpo de campos (struct/enum/class).
+    if (kind != 17 and kind != 18 and kind != 16) return null;
+    if (desc_addr + 20 > img.mem.len) return null;
+    const frel = std.mem.readInt(i32, img.mem[@intCast(desc_addr + 16)..][0..4], .little);
+    if (frel == 0) return null;
+    // El relativo se mide desde el PROPIO campo (desc+16), no desde el descriptor.
+    const fd: u64 = @bitCast(@as(i64, @bitCast(desc_addr + 16)) +% @as(i64, frel));
+    if (fd + 16 > img.mem.len) return null;
+
+    const rec_size = std.mem.readInt(u16, img.mem[@intCast(fd + 10)..][0..2], .little);
+    const num = std.mem.readInt(u32, img.mem[@intCast(fd + 12)..][0..4], .little);
+    // Un RecordSize distinto de 12 significa una ABI que este lector no conoce:
+    // mejor negarse que devolver basura.
+    if (rec_size != 12) return null;
+    if (num > 4096) return null;
+
+    var out = try alloc.alloc(Field, num);
+    var n: usize = 0;
+    var i: u32 = 0;
+    while (i < num) : (i += 1) {
+        const rec: u64 = fd + 16 + @as(u64, i) * 12;
+        if (rec + 12 > img.mem.len) break;
+        const fl = std.mem.readInt(u32, img.mem[@intCast(rec)..][0..4], .little);
+        const trel = std.mem.readInt(i32, img.mem[@intCast(rec + 4)..][0..4], .little);
+        const nrel = std.mem.readInt(i32, img.mem[@intCast(rec + 8)..][0..4], .little);
+        const taddr: u64 = @bitCast(@as(i64, @bitCast(rec + 4)) +% @as(i64, trel));
+        const naddr: u64 = @bitCast(@as(i64, @bitCast(rec + 8)) +% @as(i64, nrel));
+        if (taddr >= img.mem.len or naddr >= img.mem.len) continue;
+        const tname = zstr(img.mem[@intCast(taddr)..]);
+        const fname = zstr(img.mem[@intCast(naddr)..]);
+        out[n] = .{ .name = fname, .type_name = tname, .flags = fl };
+        n += 1;
+    }
+    return FieldDescriptor{
+        .addr = fd,
+        .num_fields = num,
+        .record_size = rec_size,
+        .fields = out[0..n],
+    };
+}

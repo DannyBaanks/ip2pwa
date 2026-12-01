@@ -77,14 +77,17 @@ The upstream repo is untouched.
 
 ## 3. Resolution table
 
-| capability | browser host (`serve.mjs`) | iOS host (design) | fallback if missing |
-|---|---|---|---|
-| audio.playback (required) | web `<audio>` · DEMONSTRATED | swift-adapted `AudioEngineCapability` · NOT_DEMONSTRATED | none needed |
-| audio.equalizer | unavailable · DEMONSTRATED | swift-adapted `AVAudioUnitEQ` (10 bands, Q 1.1 → 1.2701 oct) · NOT_DEMONSTRATED | flat |
-| audio.spectrum | unavailable · DEMONSTRATED | swift-adapted vDSP tap · NOT_DEMONSTRATED | orb idles |
-| audio.session.background | fallback (Media Session) · DEMONSTRATED | swift-original (ISyWebKit policy, `UIBackgroundModes=audio`) · NOT_DEMONSTRATED | music stops in background, as on Safari |
-| files.import (required) | web (ISyMusic importer) · DEMONSTRATED | swift-adapted document picker → `imp_` token · NOT_DEMONSTRATED | none needed |
-| lifecycle.foreground | wasm (IPA function) · DEMONSTRATED | wasm, or native `getPhase` events · NOT_DEMONSTRATED | web visibility |
+"iOS Simulator" below means CI job `ios-host` (Xcode 26.6, iPhone 17 simulator, iOS 26.5),
+running the real host app with `App/SelfTest.swift`. It is not a physical device.
+
+| capability | browser host (`serve.mjs`) | iOS host, simulator | iOS host, device | fallback if missing |
+|---|---|---|---|---|
+| audio.playback (required) | web `<audio>` · DEMONSTRATED | swift-adapted `AudioEngineCapability`: resolves; load/play/pause/seek/stop, malformed → error · DEMONSTRATED | NOT_DEMONSTRATED | none needed |
+| audio.equalizer | unavailable · DEMONSTRATED | swift-adapted `AVAudioUnitEQ` (10 bands, Q 1.1 → 1.2701 oct): resolves; offline response = ISyMusic Web Audio chain ±0.32 dB, 7/7 presets · DEMONSTRATED | NOT_DEMONSTRATED | flat |
+| audio.spectrum | unavailable · DEMONSTRATED | swift-adapted vDSP tap: 1 kHz tone peaks in its bin while playing · DEMONSTRATED | NOT_DEMONSTRATED | orb idles |
+| audio.session.background | fallback (Media Session) · DEMONSTRATED | swift-original (ISyWebKit policy, `UIBackgroundModes=audio`): resolves, `getSession` answers · DEMONSTRATED (call only) | background playback NOT_DEMONSTRATED | music stops in background, as on Safari |
+| files.import (required) | web (ISyMusic importer) · DEMONSTRATED | swift-adapted: resolves; host import → `imp_` token + SHA-256, `release` · DEMONSTRATED; picker UI NOT_DEMONSTRATED (needs a human) | NOT_DEMONSTRATED | none needed |
+| lifecycle.foreground | wasm (IPA function) · DEMONSTRATED | wasm (preferred, verified IPA function); native `getPhase` answers · DEMONSTRATED | NOT_DEMONSTRATED | web visibility |
 
 ## 4. Track D: why ISyMusic's DSP was disabled, and the native adapter
 
@@ -105,10 +108,13 @@ The upstream repo is untouched.
 - **Conclusion: INFERRED from the source.** A reliable EQ on iOS needs audio processed
   **outside WebKit**. That is the reason for a native owner. It cannot be fixed in JS.
 
-### Adapter design (`native/ios/Sources/IPWAHostKit/AudioEngineCapability.swift`, CODE_WRITTEN)
+### Adapter design (`native/ios/Sources/IPWAHostKit/AudioEngineCapability.swift`, compiled; executed in the iOS Simulator)
 
-- **Graph:** `AVAudioEngine` with `AVAudioPlayerNode → AVAudioUnitEQ(10) → mainMixer`.
-  `installTap` on the mixer feeds the spectrum.
+- **Graph:** `AVAudioEngine` with `AVAudioPlayerNode → AVAudioUnitEQ(10) → mainMixer`, all
+  in the loaded file's processing format. AVAudioUnitEQ cannot convert formats. The first
+  simulator run showed that reconnecting only `player → EQ` made `engine.start()` fail with
+  -10868, and the fix was verified in the next run. `installTap` on the mixer feeds the
+  spectrum. It is installed only once the mixer has a real output format.
 - **Session:**
   - `.playback`;
   - interruptions (began / ended + shouldResume);
@@ -119,8 +125,9 @@ The upstream repo is untouched.
   1. the web element is paused;
   2. the native side loads `imp_` token at `startAt`;
   3. on failure, rollback to web.
-  The JS side of this protocol is DEMONSTRATED against a test double. The native side is
-  NOT_DEMONSTRATED.
+  The JS side of this protocol is DEMONSTRATED against a test double. The native side's
+  calls are DEMONSTRATED in the iOS Simulator. The page-driven handover from ISyMusic's
+  `<audio>` to the native owner during real use is NOT_DEMONSTRATED.
 - **Files:**
   - Swift cannot read ISyMusic's OPFS/IndexedDB;
   - audio reaches the native engine only through an explicit user pick
@@ -141,9 +148,10 @@ The upstream repo is untouched.
 | Q ↔ octaves mapping round-trips; Q 1.1 = 1.27012 oct. The **Swift test constant was wrong (1.2690)** and was corrected because of this check | pass | DEMONSTRATED (JS) |
 | ISyMusic Web Audio EQ model (W3C biquad formulas): analytic response = time-domain processing of synthetic sines, ±0.05 dB, 3 presets × 5 frequencies | pass | DEMONSTRATED |
 | overlapping Q=1.1 bands: effective gain ≠ slider value (e.g. Vocal @1 kHz: slider +4, curve +6.0 dB) | documented | DEMONSTRATED |
-| analog vs pre-warped bandwidth: same up to ~1 kHz; at 16 kHz the equivalent Q differs > 2× (1.1 vs 0.39) | documented | DEMONSTRATED (math); **AVAudioUnitEQ's choice is unknown** |
+| analog vs pre-warped bandwidth: same up to ~1 kHz; at 16 kHz the equivalent Q differs > 2× (1.1 vs 0.39) | documented | DEMONSTRATED (math); AVAudioUnitEQ's exact convention is still undocumented, but see the measured response below |
+| **AVAudioUnitEQ measured** (iOS Simulator, AVAudioEngine offline manual rendering, 48 kHz): configured by `EqualizerCapability.apply`, gain at each band centre vs this model, all 7 presets | 7/7 within ±1 dB; worst Δ +0.33 dB (Rock @ 4 kHz); Δ grows with frequency up to 4 kHz; flat = 8·10⁻⁵ dB | DEMONSTRATED (simulator AudioToolbox) · device NOT_DEMONSTRATED |
 | spectrum reference: full-scale bin-centred sine = 0 dBFS, independent of the Hann variant; silence = 0 in all bins; 1 kHz lands in its log bin | pass | DEMONSTRATED (JS model). The Swift scaling was **fixed** (the old 1/N² scaling would not read 0 dBFS) |
-| expected per-preset curve at 48 kHz, tolerance ±1 dB, plus WAV fixtures (band steps, tones, silence, 3 malformed files) with pinned SHA-256 | generated | DEMONSTRATED (generation); device measurement NOT_DEMONSTRATED |
+| expected per-preset curve at 48 kHz, tolerance ±1 dB, plus WAV fixtures (band steps, tones, silence, 3 malformed files) with pinned SHA-256 | generated | DEMONSTRATED (generation); simulator measurement above; device measurement NOT_DEMONSTRATED |
 
 ## 5. Track E: visualizer
 

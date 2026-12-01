@@ -31,7 +31,7 @@ CI is the only place it was compiled. Results are published as check-run annotat
 | `xcodebuild test`, iOS Simulator (IPWACore) | 4/4 pass |
 | `IPWAHostKit`, `generic/platform=iOS` | compiles (arm64 device SDK) |
 | app, Release, `generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO` | compiles; **not signed, not installed** |
-| app, Debug, iOS Simulator, package pinned with `IPWAExpectedDigest` | runs; self-test **64/64** |
+| app, Debug, iOS Simulator, package pinned with `IPWAExpectedDigest` | runs; self-test **65/65** |
 
 The self-test (in the simulator, against the package built by the `ipwa` job):
 
@@ -78,7 +78,10 @@ The self-test (in the simulator, against the package built by the `ipwa` job):
   - CSP blocks a remote iframe (`frame-src`) and a remote script (`script-src-elem`).
   - Unlisted and encoded-traversal paths get 404, and listed files carry the CSP.
   - `connect-src` allows `https:` by manifest: that is data (MusicBrainz), not code.
-- **`ipwa://` secure context.** Recorded in `info.webPlatform`, observational.
+- **`ipwa://` secure context.** `ipwa://app` **is a secure context** in WKWebView.
+  `crypto.subtle.digest` and OPFS (`navigator.storage.getDirectory`) work, and IndexedDB is
+  present. `navigator.serviceWorker` is **not** exposed, so offline in the host comes from
+  the bundle. This used to be an open question.
 
 ## Bugs found by compiling and running it
 

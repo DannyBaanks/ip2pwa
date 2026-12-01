@@ -229,7 +229,7 @@ one-line patch.
 | host | status |
 |---|---|
 | `tools/ipwa/serve.mjs` (browser) | DEMONSTRATED. Verifies the package (optionally pinned), serves it from memory with a CSP built from the manifest, and has no bridge |
-| `native/ios` (WKWebView) | CODE_WRITTEN, NOT COMPILED. Re-verifies the extracted package at launch, serves `ipwa://app/` from it, installs the bridge, and refuses to start on any error |
+| `native/ios` (WKWebView) | COMPILED; EXECUTED in the iOS Simulator (CI `ios-host`); not run on a device. Re-verifies the extracted package at launch, serves `ipwa://app/` from it, installs the bridge, and refuses to start on any error |
 
 ## 10. Error codes
 

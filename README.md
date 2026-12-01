@@ -112,7 +112,9 @@ What was demonstrated, and only in Node and Chromium on Linux:
 - offline boot;
 - CSP and bridge negatives.
 
-The Swift host and the AVAudioEngine adapter are **code only, never compiled**. Start at
+The Swift host and the AVAudioEngine adapter are **compiled and run in the iOS Simulator** by CI
+(job `ios-host`, self-test against the real package). They have **not** run on a physical device.
+See [`native/ios/README.md`](native/ios/README.md). Start at
 [`docs/ipwa/README.md`](docs/ipwa/README.md).
 
 ## Quick start

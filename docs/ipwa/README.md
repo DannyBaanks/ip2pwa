@@ -20,5 +20,5 @@ Code:
 | `ipwa/contracts/bridge.v1.json` | bridge contract |
 | `ipwa/isymusic/` | ISyMusic builder, patch, evidence README |
 | `tools/ipwa/` | CLI (`ipwa.mjs`), zip/package libs, `serve.mjs`, E2E, tests, Python reference |
-| `native/ios/` | Swift host + audio adapter (source only, see its README) |
+| `native/ios/` | Swift host + audio adapter (compiled; run in the iOS Simulator by CI, not on a device; see its README) |
 | `fixtures/dsp/` | EQ and spectrum reference model, deterministic WAV fixtures |

@@ -3,7 +3,8 @@
 All commands run from the repository root. Pinned versions:
 
 - Zig 0.16.0;
-- Node ≥ 22;
+- Node ≥ 22 for tests; **Node 22.22.3** to reproduce the documented package byte for byte
+  (`evidence/build.json` records the Node version, so it is part of the digest);
 - Python 3 (reference cross-check only);
 - git.
 
@@ -53,7 +54,7 @@ The package digest depends on these inputs and nothing else:
 - the runtime files;
 - the IPA;
 - the translator sources (last commit touching `src/` or `build.zig`, plus a dirty flag);
-- `native/ios` sources;
+- the git-tracked `native/ios` files, minus `native/ios/ci/` (untracked files are never packaged);
 - the builder.
 
 At the time of writing the results were:
@@ -66,7 +67,9 @@ At the time of writing the results were:
 | translator commit recorded | `17ccce9` (merge of this branch with the rewritten master `8c4c5b5`; zig 0.16.0) |
 
 If you change any input, the digest changes. That is expected; compare two builds of *your*
-tree with `cmp`.
+tree with `cmp`. With the same tree and toolchain, the file is byte-identical across machines:
+CI (ubuntu-latest, x86_64) asserts that its build equals the file sha256 above, which was
+built in a different sandbox.
 
 ## 4. Inspect, verify, differential test
 
@@ -124,9 +127,25 @@ The `ipwa` job in `.github/workflows/ci.yml` runs steps 1–5 on ubuntu-latest:
 - the Chromium E2E.
 
 It uploads the package and `e2e.json` as an artifact, and writes the E2E summary as a
-check-run annotation.
+check-run annotation. It checks out the real head commit with full history, because the package
+records the last commit that touched the translator. It also asserts that the CI package
+equals `docs/ipwa/evidence/ISyMusic.ipwa.sha256`. On a mismatch it reports the content digest
+and the differing entries (against `docs/ipwa/evidence/integrity.sha256`).
 
 On the current `ubuntu-latest` image (Ubuntu 26.04), Playwright 1.57 refuses to install its
 Chromium ("does not support chromium on ubuntu26.04-x64"). The job then falls back to the
-runner's preinstalled Google Chrome and says so in an annotation. The Swift host is not built in CI,
-because there is no macOS/Xcode job.
+runner's preinstalled Google Chrome and says so in an annotation. 
+The `ios-host` job (macos-latest, Xcode) uses the package from the `ipwa` job and runs these
+steps:
+
+- `swift test` on macOS, and `xcodebuild test` of the Swift package in the iOS Simulator;
+- `IPWAHostKit` and the app built for `generic/platform=iOS` (unsigned);
+- the app generated with XcodeGen (`native/ios/App/project.yml`) with the verified package
+  bundled and pinned (`IPWA_EXPECTED_DIGEST`);
+- the Debug app run in the simulator with `-IPWASelfTest`
+  (`native/ios/ci/simulator-selftest.sh`);
+- the EQ measurement compared with `fixtures/dsp` (`native/ios/ci/compare-eq.mjs`).
+
+Every result is a check-run annotation. Read them with
+`gh api repos/<owner>/ip2pwa/check-runs/<job id>/annotations`. See `native/ios/README.md`
+for what this does and does not demonstrate.

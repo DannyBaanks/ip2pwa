@@ -97,12 +97,19 @@ jobs:
         run: IPWA_PKG="$RUNNER_TEMP/a.ipwa" node --test tools/ipwa/test/isymusic-package.test.mjs
       - name: Browser E2E (Chromium)
         run: |
-          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i -s playwright-core@1.57.0
-          npx --prefix "$RUNNER_TEMP/pw" playwright-core install --with-deps chromium
-          cd "$GITHUB_WORKSPACE"
-          node tools/ipwa/serve.mjs "$RUNNER_TEMP/a.ipwa" --host 127.0.0.1 --port 8080 &
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/pw"
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i -s playwright-core@1.57.0) || { echo "::error::npm i playwright-core failed"; exit 1; }
+          (cd "$RUNNER_TEMP/pw" && ./node_modules/.bin/playwright-core install --with-deps chromium) || { echo "::error::playwright-core install chromium failed"; exit 1; }
+          node tools/ipwa/serve.mjs "$RUNNER_TEMP/a.ipwa" --host 127.0.0.1 --port 8080 > "$RUNNER_TEMP/serve.log" 2>&1 &
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
-          node tools/ipwa/e2e/browser.mjs --url http://127.0.0.1:8080 --modules "$RUNNER_TEMP/pw/node_modules" --chromium playwright --json "$RUNNER_TEMP/e2e.json"
+          curl -fs http://127.0.0.1:8080/ >/dev/null || { echo "::error::serve.mjs not reachable: $(tail -c 300 "$RUNNER_TEMP/serve.log" | tr '\n' ' ')"; exit 1; }
+          set +e
+          node tools/ipwa/e2e/browser.mjs --url http://127.0.0.1:8080 --modules "$RUNNER_TEMP/pw/node_modules" --chromium playwright --json "$RUNNER_TEMP/e2e.json" 2>&1 | tee "$RUNNER_TEMP/e2e.txt"; rc=$?
+          # logs/artifacts may be unreachable for some readers: surface failures as annotations
+          grep -E '^FAIL ' "$RUNNER_TEMP/e2e.txt" | head -9 | while read -r l; do echo "::error title=E2E::${l:0:900}"; done
+          [ $rc -eq 0 ] || echo "::error title=E2E exit $rc::$(grep -vE '^(PASS|FAIL) ' "$RUNNER_TEMP/e2e.txt" | tail -n 12 | tr '\n' ' ' | cut -c1-900)"
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,38 @@
+PASS panel: host is browser (no native bridge, nothing mocked) — browser
+PASS panel: isywebkit.should_relaunch_on_foreground SEMANTICALLY_VERIFIED in browser worker — 4,4
+PASS panel: isywebkit.ip2pwa_probe SEMANTICALLY_VERIFIED in browser worker — 15,15
+PASS panel: isywebkit.ip2pwa_fold SEMANTICALLY_VERIFIED in browser worker — 8,8
+PASS panel: legacy ISyMusic wasm detected FAILED by KAT — 9,15
+PASS caps (panel page, no <audio>): required audio.playback stays unresolved, not faked — null
+PASS caps: audio.equalizer → unavailable (FEATURES.dsp=false upstream) — unavailable
+PASS caps: lifecycle.foreground → wasm — wasm
+PASS caps: audio.session.background → fallback (Media Session only) — fallback
+PASS invoke: probe(0,1,-3) = 860740 from IPA wasm, matches reference — wasm (IPA)        = 860740   [9.90 ms, worker]
+PASS invoke: shouldRelaunch(off, true) = false from IPA wasm — wasm (IPA)        = 0 → false   [13.40 ms, worker]
+PASS invoke: legacy wasm (0,1,-3) = 78625 shown as DIVERGEN — wasm (IPA)        = 78625
+PASS negative: neg-tamper → IPWA_E_HASH_MISMATCH — WASM alterado: ✓ rechazado → IPWA_E_HASH_MISMATCH
+PASS negative: neg-args → IPWA_E_INVALID_ARGS — Argumentos inválidos: ✓ rechazado → IPWA_E_INVALID_ARGS
+PASS negative: neg-native → IPWA_E_CAPABILITY_UNAVAILABLE — Capacidad nativa ausente: ✓ rechazado → IPWA_E_CAPABILITY_UNAVAILABLE
+PASS negative: neg-method → IPWA_E_METHOD_DENIED — Método fuera del contrato: ✓ rechazado → IPWA_E_METHOD_DENIED
+PASS negative: neg-legacy → IPWA_E_NOT_VERIFIED — WASM heredado de ISyMusic: ✓ rechazado → IPWA_E_NOT_VERIFIED
+PASS negative: infinite-loop wasm → IPWA_E_TIMEOUT, worker killed and respawned — IPWA_E_TIMEOUT after 314 ms; next call = 5
+PASS negative: remote <script> blocked by CSP — script-src-elem,script-src-elem,frame-src,script-src,script-src
+PASS negative: injected inline script not executed
+PASS negative: eval() from page script blocked (no unsafe-eval) — script-src,script-src
+PASS negative: remote iframe blocked (frame-src none) — script-src-elem,script-src-elem,frame-src,script-src,script-src
+PASS negative: malformed audio neg-not-audio.wav → state "error", not "playing" — {"state":"error","owner":"web","mediaError":4,"playErr":"NotSupportedError"}
+PASS negative: malformed audio neg-truncated-header.wav → state "error", not "playing" — {"state":"error","owner":"web","mediaError":4,"playErr":"NotSupportedError"}
+PASS ISyMusic boots (ISyMusicDebug present) with IPWA runtime — build 39255bb dsp=false
+PASS caps (ISyMusic page): audio.playback → web (ISyMusic <audio> owns playback) — web
+PASS caps (ISyMusic page): files.import → web (ISyMusic importer) — web
+PASS caps (ISyMusic page): audio.spectrum → unavailable — unavailable
+PASS ISyMusic: IPWA.call(relaunch, [relaunchIfPlaying, true]) = true
+PASS ISyMusic: IPWA.call(probe, 7 11 13) = 868205 — 868205
+PASS ISyMusic: enum outside domain → IPWA_E_INVALID_ARGS — IPWA_E_INVALID_ARGS
+PASS lifecycle advisory: wasm decision=true, ISyMusic not touched — ["relaunchIfPlaying",true]
+PASS lifecycle act: wasm decision=true → owner element resumed
+PASS offline: panel + IPA wasm verified with network cut — verified 3/3 offline (sw registered: true)
+PASS no CSP violations
+PASS no uncaught page errors
+
+36/36 browser checks passed

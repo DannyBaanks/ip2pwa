@@ -59,3 +59,54 @@ jobs:
           IP2PWA_OUT: ${{ runner.temp }}/gate
           IP2PWA_CORPORA: "005"
         run: bash tools/gate.sh
+
+  ipwa:
+    # IPWA (Phase V): container/bridge/DSP unit tests, reproducible ISyMusic.ipwa build from
+    # pinned public inputs, structural + KAT verification, and a real-Chromium E2E.
+    # Chromium on Linux is NOT WebKit on iOS; the Swift host is not built here (no Xcode).
+    name: IPWA (tests, reproducible package, browser E2E)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Unit tests (zip hostile cases, package, bridge, capabilities, audio facade, DSP, contract drift)
+        run: node --test tools/ipwa/test/*.test.mjs
+      - name: Inputs (pinned; the build verifies the IPA SHA-256 and the ISyMusic commit)
+        run: |
+          mkdir -p .local/ipa .local/src
+          curl -fsSL -o .local/ipa/ISyWebKit-0.1.0-unsigned.ipa \
+            https://raw.githubusercontent.com/DannyBaanks/ISyWebKit/main/IPA/ISyWebKit-0.1.0-unsigned.ipa
+          git clone -q https://github.com/DannyBaanks/ISyMusic .local/src/ISyMusic
+      - name: Build twice, must be byte-identical
+        run: |
+          zig build
+          node ipwa/isymusic/build.mjs --out "$RUNNER_TEMP/a.ipwa" --work "$RUNNER_TEMP/wa"
+          node ipwa/isymusic/build.mjs --out "$RUNNER_TEMP/b.ipwa" --work "$RUNNER_TEMP/wb"
+          cmp "$RUNNER_TEMP/a.ipwa" "$RUNNER_TEMP/b.ipwa"
+          sha256sum "$RUNNER_TEMP/a.ipwa"
+      - name: Verify (structure + KATs; legacy wasm must be reported FAILED, so --kat exits 1 only on unexpected results)
+        run: |
+          node tools/ipwa/ipwa.mjs inspect "$RUNNER_TEMP/a.ipwa"
+          node tools/ipwa/ipwa.mjs verify "$RUNNER_TEMP/a.ipwa" --kat
+      - name: Differential test of the packaged IPA wasm vs reference (20 000 random vectors per function)
+        run: IPWA_PKG="$RUNNER_TEMP/a.ipwa" node --test tools/ipwa/test/isymusic-package.test.mjs
+      - name: Browser E2E (Chromium)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i -s playwright-core@1.57.0
+          npx --prefix "$RUNNER_TEMP/pw" playwright-core install --with-deps chromium
+          cd "$GITHUB_WORKSPACE"
+          node tools/ipwa/serve.mjs "$RUNNER_TEMP/a.ipwa" --host 127.0.0.1 --port 8080 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          node tools/ipwa/e2e/browser.mjs --url http://127.0.0.1:8080 --modules "$RUNNER_TEMP/pw/node_modules" --chromium playwright --json "$RUNNER_TEMP/e2e.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipwa-evidence
+          path: |
+            ${{ runner.temp }}/a.ipwa
+            ${{ runner.temp }}/e2e.json

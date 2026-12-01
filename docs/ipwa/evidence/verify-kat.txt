@@ -1,0 +1,8 @@
+OK container+manifest+integrity  digest=6973b6ec0635dc059ca8ad95e4d072bffbf586f44d96c708b92e0b42fc78b405 (pinned: match)
+OK   kat isywebkit.should_relaunch_on_foreground declared=SEMANTICALLY_VERIFIED  effective=SEMANTICALLY_VERIFIED  4/4
+OK   kat isywebkit.ip2pwa_probe             declared=SEMANTICALLY_VERIFIED  effective=SEMANTICALLY_VERIFIED  15/15
+OK   kat isywebkit.ip2pwa_fold              declared=SEMANTICALLY_VERIFIED  effective=SEMANTICALLY_VERIFIED  8/8
+OK   kat isymusic.legacy_ip2pwa_probe       declared=FAILED                 effective=FAILED                 9/15
+       ✗ run(0, 1, -3) = 78625 ≠ 860740 [cneg: acc<0 path]
+       ✗ run(1, -2, -3) = 78625 ≠ 860740 [cneg: acc<0 path]
+       ✗ run(-3447570584521229372, -2436469898645588932, 976888125603) = 341182 ≠ 598183 [cneg: acc<0 path]

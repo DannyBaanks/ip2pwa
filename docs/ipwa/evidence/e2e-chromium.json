@@ -1,0 +1,188 @@
+{
+  "url": "http://127.0.0.1:8080",
+  "browser": "158.0.8127.0",
+  "passed": 36,
+  "total": 36,
+  "results": [
+    {
+      "name": "panel: host is browser (no native bridge, nothing mocked)",
+      "ok": true,
+      "detail": "browser"
+    },
+    {
+      "name": "panel: isywebkit.should_relaunch_on_foreground SEMANTICALLY_VERIFIED in browser worker",
+      "ok": true,
+      "detail": "4,4"
+    },
+    {
+      "name": "panel: isywebkit.ip2pwa_probe SEMANTICALLY_VERIFIED in browser worker",
+      "ok": true,
+      "detail": "15,15"
+    },
+    {
+      "name": "panel: isywebkit.ip2pwa_fold SEMANTICALLY_VERIFIED in browser worker",
+      "ok": true,
+      "detail": "8,8"
+    },
+    {
+      "name": "panel: legacy ISyMusic wasm detected FAILED by KAT",
+      "ok": true,
+      "detail": "9,15"
+    },
+    {
+      "name": "caps (panel page, no <audio>): required audio.playback stays unresolved, not faked",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "caps: audio.equalizer → unavailable (FEATURES.dsp=false upstream)",
+      "ok": true,
+      "detail": "unavailable"
+    },
+    {
+      "name": "caps: lifecycle.foreground → wasm",
+      "ok": true,
+      "detail": "wasm"
+    },
+    {
+      "name": "caps: audio.session.background → fallback (Media Session only)",
+      "ok": true,
+      "detail": "fallback"
+    },
+    {
+      "name": "invoke: probe(0,1,-3) = 860740 from IPA wasm, matches reference",
+      "ok": true,
+      "detail": "wasm (IPA)        = 860740   [9.90 ms, worker]"
+    },
+    {
+      "name": "invoke: shouldRelaunch(off, true) = false from IPA wasm",
+      "ok": true,
+      "detail": "wasm (IPA)        = 0 → false   [13.40 ms, worker]"
+    },
+    {
+      "name": "invoke: legacy wasm (0,1,-3) = 78625 shown as DIVERGEN",
+      "ok": true,
+      "detail": "wasm (IPA)        = 78625"
+    },
+    {
+      "name": "negative: neg-tamper → IPWA_E_HASH_MISMATCH",
+      "ok": true,
+      "detail": "WASM alterado: ✓ rechazado → IPWA_E_HASH_MISMATCH"
+    },
+    {
+      "name": "negative: neg-args → IPWA_E_INVALID_ARGS",
+      "ok": true,
+      "detail": "Argumentos inválidos: ✓ rechazado → IPWA_E_INVALID_ARGS"
+    },
+    {
+      "name": "negative: neg-native → IPWA_E_CAPABILITY_UNAVAILABLE",
+      "ok": true,
+      "detail": "Capacidad nativa ausente: ✓ rechazado → IPWA_E_CAPABILITY_UNAVAILABLE"
+    },
+    {
+      "name": "negative: neg-method → IPWA_E_METHOD_DENIED",
+      "ok": true,
+      "detail": "Método fuera del contrato: ✓ rechazado → IPWA_E_METHOD_DENIED"
+    },
+    {
+      "name": "negative: neg-legacy → IPWA_E_NOT_VERIFIED",
+      "ok": true,
+      "detail": "WASM heredado de ISyMusic: ✓ rechazado → IPWA_E_NOT_VERIFIED"
+    },
+    {
+      "name": "negative: infinite-loop wasm → IPWA_E_TIMEOUT, worker killed and respawned",
+      "ok": true,
+      "detail": "IPWA_E_TIMEOUT after 314 ms; next call = 5"
+    },
+    {
+      "name": "negative: remote <script> blocked by CSP",
+      "ok": true,
+      "detail": "script-src-elem,script-src-elem,frame-src,script-src,script-src"
+    },
+    {
+      "name": "negative: injected inline script not executed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "negative: eval() from page script blocked (no unsafe-eval)",
+      "ok": true,
+      "detail": "script-src,script-src"
+    },
+    {
+      "name": "negative: remote iframe blocked (frame-src none)",
+      "ok": true,
+      "detail": "script-src-elem,script-src-elem,frame-src,script-src,script-src"
+    },
+    {
+      "name": "negative: malformed audio neg-not-audio.wav → state \"error\", not \"playing\"",
+      "ok": true,
+      "detail": "{\"state\":\"error\",\"owner\":\"web\",\"mediaError\":4,\"playErr\":\"NotSupportedError\"}"
+    },
+    {
+      "name": "negative: malformed audio neg-truncated-header.wav → state \"error\", not \"playing\"",
+      "ok": true,
+      "detail": "{\"state\":\"error\",\"owner\":\"web\",\"mediaError\":4,\"playErr\":\"NotSupportedError\"}"
+    },
+    {
+      "name": "ISyMusic boots (ISyMusicDebug present) with IPWA runtime",
+      "ok": true,
+      "detail": "build 39255bb dsp=false"
+    },
+    {
+      "name": "caps (ISyMusic page): audio.playback → web (ISyMusic <audio> owns playback)",
+      "ok": true,
+      "detail": "web"
+    },
+    {
+      "name": "caps (ISyMusic page): files.import → web (ISyMusic importer)",
+      "ok": true,
+      "detail": "web"
+    },
+    {
+      "name": "caps (ISyMusic page): audio.spectrum → unavailable",
+      "ok": true,
+      "detail": "unavailable"
+    },
+    {
+      "name": "ISyMusic: IPWA.call(relaunch, [relaunchIfPlaying, true]) = true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ISyMusic: IPWA.call(probe, 7 11 13) = 868205",
+      "ok": true,
+      "detail": "868205"
+    },
+    {
+      "name": "ISyMusic: enum outside domain → IPWA_E_INVALID_ARGS",
+      "ok": true,
+      "detail": "IPWA_E_INVALID_ARGS"
+    },
+    {
+      "name": "lifecycle advisory: wasm decision=true, ISyMusic not touched",
+      "ok": true,
+      "detail": "[\"relaunchIfPlaying\",true]"
+    },
+    {
+      "name": "lifecycle act: wasm decision=true → owner element resumed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "offline: panel + IPA wasm verified with network cut",
+      "ok": true,
+      "detail": "verified 3/3 offline (sw registered: true)"
+    },
+    {
+      "name": "no CSP violations",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no uncaught page errors",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$pkg" ]] || { echo "no package: pass --pkg <ISyMusic.ipwa> or set IPWA_PKG" >&2; exit 2; }
 [[ -f "$pkg" ]] || { echo "package not found: $pkg" >&2; exit 2; }
-out="${out:-$repo/native/ios/linux/dist/IPWAHost-unsigned.ipa}"
+out="${out:-$here/dist/IPWAHost-unsigned.ipa}"
 
 echo "== package =="
 node "$repo/tools/ipwa/ipwa.mjs" verify "$pkg"
@@ -79,7 +79,11 @@ cp -a "$here/App/Resources/ISyMusic.ipwa.d" "$app/ISyMusic.ipwa.d"
 
 mkdir -p "$(dirname "$out")"
 rm -f "$out"
-(cd "$tmp" && zip -qry "$out" Payload)
+# Byte-reproducible container: fixed mtimes, no extra fields, sorted entry order.
+# Without this, two builds of identical inputs produce different IPAs (zip stores mtimes).
+epoch="${SOURCE_DATE_EPOCH:-315532800}" # 1980-01-01, the zip epoch
+find "$tmp" -exec touch -h -d "@$epoch" {} +
+(cd "$tmp" && find Payload -type f | LC_ALL=C sort | zip -q -X -0 "$out" -@)
 
 echo "== binary =="
 python3 -I - "$app/IPWAHost" <<'PY'

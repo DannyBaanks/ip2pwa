@@ -63,6 +63,20 @@ public final class AudioEngineCapability: IPWACapability {
 
     private var tapInstalled = false
 
+    /// player → EQ → mixer in ONE format. AVAudioUnitEQ is an effect: it cannot convert, so
+    /// its input and output formats must match; the mixer converts to the hardware format.
+    /// (Found by the simulator self-test: reconnecting only player → EQ made engine.start()
+    /// fail with kAudioUnitErr_FormatNotSupported, -10868.)
+    private func route(format: AVAudioFormat) {
+        let wasRunning = engine.isRunning
+        if wasRunning { engine.pause() }
+        engine.disconnectNodeOutput(player)
+        engine.disconnectNodeOutput(eq)
+        engine.connect(player, to: eq, format: format)
+        engine.connect(eq, to: engine.mainMixerNode, format: format)
+        if wasRunning { try? engine.start() }
+    }
+
     /// The spectrum tap needs a real output format. With no output device the mixer reports
     /// 0 Hz / 0 channels and installTap would raise an Objective-C exception, so the tap is
     /// installed lazily (here at init if possible, otherwise once the engine has started).
@@ -114,8 +128,7 @@ public final class AudioEngineCapability: IPWACapability {
             let f = try AVAudioFile(forReading: url)
             guard f.length > 0 else { throw IPWAError(.invalidArgs, "empty or undecodable audio file") }
             // reconnect with the file's processing format so the EQ sees the native rate
-            engine.disconnectNodeOutput(player)
-            engine.connect(player, to: eq, format: f.processingFormat)
+            route(format: f.processingFormat)
             file = f
             token = t
             try schedule(from: min(startAt, duration(f)))
@@ -301,10 +314,7 @@ public final class AudioEngineCapability: IPWACapability {
         let pos = currentPosition()
         generation += 1
         player.stop()
-        if let f = file {
-            engine.disconnectNodeOutput(player)
-            engine.connect(player, to: eq, format: f.processingFormat)
-        }
+        if let f = file { route(format: f.processingFormat) }
         try? schedule(from: pos)
         pausedPosition = pos
         if wasPlaying { try? play() }

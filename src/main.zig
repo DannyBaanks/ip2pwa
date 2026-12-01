@@ -1060,4 +1060,8 @@ test {
     _ = @import("a64.zig");
     _ = @import("wasm.zig");
     _ = @import("extract.zig");
+    _ = @import("contracts.zig");
+    _ = @import("swiftdep.zig");
+    _ = @import("swiftmeta.zig");
+    _ = @import("isa_cases.zig");
 }

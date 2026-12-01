@@ -32,12 +32,36 @@ it is not evidence.
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
 Objective-C dispatch, Metal, multi-function translation, heap, `bind` fixups.
 
+### After the 2026-12-01 audit
+
+`docs/AUDIT-2026-12-01.md` found ARM64 semantics that the interpreter and the
+emitter got wrong *in the same way*, so the gate could not see them (C1–C8), a
+use-after-free that disabled address-taken discovery in Debug builds (C9), and
+four emitter-only bugs (`csneg`, 32-bit `udiv`/`sdiv` producing an invalid
+module, `sdiv INT_MIN/-1` trapping, `smulh`). All of them are fixed.
+
+- `DEMONSTRATED`: `zig build test` checks the interpreter, and `zig build isa`
+  checks the wasm emitter in node, against 88 per-encoding cases whose expected
+  values are written by hand from the ARMv8 semantics (a third oracle,
+  `tools/gen_isa_cases.py` → `src/isa_cases.zig`), plus 12 encodings that must
+  be rejected. The unfixed code fails 49 of the 88 cases in wasm.
+- `DEMONSTRATED`: `IP2PWA_TOOLCHAIN=zig tools/gate.sh` passes on 001, 002, 004
+  and 006, and the negative control diverges, with no Apple SDK (CI runs this:
+  `.github/workflows/ci.yml`). 005 still fails with zig's linker (classic
+  rebase, audit H5).
+- `NOT_DEMONSTRATED` for the current code: the ISyWebKit counts below (484 / 994
+  closures, 709 identity-only, 2420/2493 blocked). They were measured before
+  these fixes. The decoder now rejects encodings it used to mis-decode, and
+  address-taken roots are found again, so the counts will change. They need to
+  be measured again on the IPA, which is not in this repository.
+
 ## Quick start
 
 ```bash
 zig build
 ./zig-out/bin/ip2pwa inspect <app.ipa|App.app> --out evidence/x   # phase 0
 ./tools/gate.sh                                                   # phase 3 gate
+zig build test && zig build isa                                   # per-encoding ARM64 tests
 ./tools/make_pwa.sh                                               # dist/ + PWA
 ```
 
@@ -110,6 +134,7 @@ page renders the report and, in the same load, `run(7,11,13) = 868205`.
 whole closure. `ip2pwa closures <ipa>` measures how much of a real binary is
 reachable that way.
 
+*(Measured before the C1–C9 fixes; see "After the 2026-12-01 audit".)*
 Measured on `ISyWebKit-unsigned.ipa` (3450 symbols): **484 closures fully
 translatable**, 473 need symbols from a dylib (out of image), 2493 hit
 instructions not implemented yet (`blr`, `br`, atomics). Before this change the
@@ -142,6 +167,7 @@ never frees: the argument is already in `x0`). Everything else gets a stub that
 traps, so calling an unimplemented symbol fails loudly and the name is recorded
 in `translate.json`.
 
+*(Measured before the C1–C9 fixes.)*
 Measured on ISyWebKit: **994 translatable closures** (was 498), of which **709**
 need only identity shims, 36 hit a genuinely unknown name, 2420 still use
 instructions we do not decode.

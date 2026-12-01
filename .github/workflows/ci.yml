@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: build, unit + ISA tests, differential gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build
+        run: zig build
+
+      - name: Unit tests (incluye el intérprete contra src/isa_cases.zig)
+        run: zig build test --summary all
+
+      - name: src/isa_cases.zig está al día con el generador
+        run: |
+          python3 tools/gen_isa_cases.py > "$RUNNER_TEMP/isa_cases.zig"
+          diff -u src/isa_cases.zig "$RUNNER_TEMP/isa_cases.zig"
+
+      - name: ISA tests del emisor wasm (node)
+        run: zig build isa
+
+      - name: Gate diferencial (zig cc, corpus 001 002 004 006 + control negativo)
+        env:
+          IP2PWA_TOOLCHAIN: zig
+          IP2PWA_OUT: ${{ runner.temp }}/gate
+          IP2PWA_CORPORA: "001 002 004 006"
+        run: bash tools/gate.sh
+
+  known-failures:
+    # IP2PWA-005 falla con el enlazador de zig (rebase clásico, hallazgo H5 de
+    # docs/AUDIT-2026-12-01.md). Se ejecuta para que el fallo siga a la vista,
+    # sin bloquear. Cuando H5 se corrija, mover 005 al job `test`.
+    name: gate 005 (known failure, H5)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: zig build
+      - env:
+          IP2PWA_TOOLCHAIN: zig
+          IP2PWA_OUT: ${{ runner.temp }}/gate
+          IP2PWA_CORPORA: "005"
+        run: bash tools/gate.sh

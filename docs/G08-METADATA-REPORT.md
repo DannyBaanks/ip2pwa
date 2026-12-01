@@ -1,3 +1,12 @@
+> **CORREGIDO POR META-05 (2026-11-30).** El layout reportado aquí es
+> **incorrecto**: `ProviderSnapshot` tiene 5 campos almacenados, así que
+> `size = 0` es imposible, y un struct vacío tiene `stride = 1`, no 0. Un
+> oráculo Swift independiente (`docs/META-05-ORACLE-REPORT.md`) lo demuestra.
+> Lo que sigue siendo cierto: el accessor ejecutado devuelve `x0`/`x1` como se
+> describe, y el objeto tiene cabecera con kind y descriptor. Lo que **no**
+> está demostrado es que `[-1]` sea la VWT ni que `size/stride` sean los leídos.
+> Este informe se conserva como evidencia histórica del error.
+
 # G08 — Metadata real de un tipo Swift acotado (META-02/03/04)
 
 Fecha 2026-11-30. Base `ip2pwa@dfac6de`. Artefacto: `ISyWebKit-unsigned.ipa`,

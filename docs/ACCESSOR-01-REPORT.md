@@ -31,6 +31,11 @@ TrackMetadataVMa    x2=275336 (0x43388) -> x0=340336 (0x53170)  x1=0
 Cada `x0` coincide con el address point recuperado del propio artefacto y
 `x1 = 0` (State Complete).
 
+**Aviso (META-05):** esa coincidencia es circular — ambos lados salen del mismo
+símbolo `Mf`. Demuestra que la tabla y el accessor concuerdan, **no** que el
+objeto sea metadata válida: para `ProviderSnapshot` el layout leído resultó
+imposible (`docs/META-05-ORACLE-REPORT.md`).
+
 ## Cobertura, por dimensiones separadas
 
 | dimensión | valor |

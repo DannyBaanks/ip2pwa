@@ -1,0 +1,5 @@
+version: 1
+bundleID: dev.ip2pwa.IPWAHost
+product: IPWAHost
+displayName: IPWA Host
+infoPath: Info.plist

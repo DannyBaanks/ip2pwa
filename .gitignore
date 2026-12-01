@@ -7,3 +7,9 @@ native/ios/App/*.xcodeproj/
 native/ios/App/Info.plist
 native/ios/.build/
 native/ios/.swiftpm/
+# xtool/SwiftPM artefacts of the Linux device packaging (native/ios/linux)
+native/ios/linux/.build/
+native/ios/linux/xtool/
+native/ios/linux/dist/
+native/ios/linux/.bsp/
+native/ios/linux/.extract.txt

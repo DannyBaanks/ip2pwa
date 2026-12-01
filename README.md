@@ -55,15 +55,20 @@ module, `sdiv INT_MIN/-1` trapping, `smulh`). All of them are fixed.
   DannyBaanks/ISyWebKit `IPA/` at tag v0.1.0. Both columns below were run on
   the same IPA with `ip2pwa closures <ipa>`; "before" is commit `1ba3dc5`:
 
-  | | before (1ba3dc5) | after |
-  |---|---:|---:|
-  | symbols | 3475 | 3475 |
-  | closures translatable (`closures_ok`) | 1013 | **1011** |
-  | of those, identity shims only (`runnable`) | 728 | **728** |
-  | need a Swift type lookup | 76 | **75** |
-  | hit an unknown external name | 36 | **36** |
-  | hit an instruction we do not decode | 2426 | **2428** |
-  | foreign modules (Combine / SwiftUI / Foundation) | 33 / 28 / 14 | **33 / 28 / 13** |
+  | | before (1ba3dc5) | after | rewritten master 8c4c5b5 alone | merged (this branch) |
+  |---|---:|---:|---:|---:|
+  | symbols | 3475 | 3475 | 3475 | 3475 |
+  | closures translatable (`closures_ok`) | 1013 | **1011** | 1378 | **1376** |
+  | of those, identity shims only (`runnable`) | 728 | **728** | 736 | **736** |
+  | need a Swift type lookup | 76 | **75** | 201 | **200** |
+  | hit an unknown external name | 36 | **36** | 47 | **47** |
+  | hit an instruction we do not decode | 2426 | **2428** | 2050 | **2052** |
+  | foreign modules (Combine / SwiftUI / Foundation) | 33 / 28 / 14 | **33 / 28 / 13** | 39 / 130 / 41 | **39 / 130 / 40** |
+
+  The last two columns were measured after master was rewritten (2026-12-01). The new
+  master decodes far more. Merging this branch on top of it again removes the 2 closures
+  that were wrong (C6), and fixes the csneg path that master alone still gets wrong:
+  `ip2pwa_probe(0, 1, -3)` gives 78625 on master alone and 860740 here, as it should.
 
   The two closures that are no longer counted were wrong before (C6). The old
   decoder read the FP load `ldr d0, [x20, x8]` as `ldr x0, …`. In

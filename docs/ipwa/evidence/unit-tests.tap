@@ -607,4 +607,4 @@ ok 100 - checkPath accepts the layout and rejects the rest
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 1857.904792
+# duration_ms 2175.712952

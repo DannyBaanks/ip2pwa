@@ -22,8 +22,8 @@ Labels:
 
 Package under test:
 
-- `ISyMusic.ipwa`, digest `6973b6ec…b405`;
-- file `3d88f493…8996`.
+- `ISyMusic.ipwa`, digest `7f1e95e3…249b`;
+- file `d6cb80ad…8786`.
 
 The gate numbering below is this project's mapping of the Phase V brief, by content.
 
@@ -78,6 +78,15 @@ The gate numbering below is this project's mapping of the Phase V brief, by cont
    `SEMANTICALLY_VERIFIED`.
 6. An E2E check accepted `null` for a required capability; it was split into honest checks.
 7. The package digest depended on `HEAD`; it now depends on the translator sources' commit.
+8. Integrating the rewritten master (`8c4c5b5`): it merged with only a trivial textual
+   conflict, but `zig build isa` caught a semantic one. `wasm.emitModule` had gained a
+   `meta_pairs` parameter. The merged translator was then re-checked:
+   - tests 33/33 and ISA 88/88;
+   - differential gate PASSED;
+   - master's layout/metadata/extrefs gates produce output identical to master alone;
+   - package KATs and the 20 000-vector differential pass;
+   - Chromium E2E 36/36.
+   Master alone still mistranslates the csneg path.
 
 ## Limitations
 

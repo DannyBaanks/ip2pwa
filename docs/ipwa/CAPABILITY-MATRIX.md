@@ -18,16 +18,16 @@ Facts about the IPA:
 - built from ISyWebKit `9c3bfa8` by `scripts/build-ipa.sh`;
 - arm64, iOS 16.0+, unsigned, `cryptid 0`.
 
-Counts from `ip2pwa closures` and `ip2pwa inspect`, translator at `778dfc2`:
+Counts from `ip2pwa closures` and `ip2pwa inspect`, translator = this branch merged with the rewritten master `8c4c5b5`. Before that merge (translator `778dfc2`) the counts were 1 011 / 728 / 75 / 36 / 2 428:
 
 | status | count | meaning, here | label |
 |---|---:|---|---|
 | DISCOVERED | 3 475 function symbols (6 361 Swift symbols incl. metadata; 679 imports; 21 ObjC classes) | present in the Mach-O | DEMONSTRATED |
-| TRANSLATABLE | 1 011 closures | every instruction of the call-closure decodes and lowers | DEMONSTRATED |
-| (undecodable) | 2 428 | closure hits an instruction the translator rejects. **Unsupported instructions are errors, never skipped** | DEMONSTRATED |
-| LINKABLE | 728 | closure needs no symbol outside the binary | DEMONSTRATED |
-| BLOCKED (link) | 36 need external symbols (Combine 33, SwiftUI 28, Foundation 13 closures) + 75 need `swift_getTypeByMangledNameInContext` | would need the Swift runtime or Apple frameworks in wasm | DEMONSTRATED |
-| RUNNABLE | 728 *candidates*. Only the 4 functions below were actually run | "runs without trapping" was checked only for those 4 | DEMONSTRATED for 4, INFERRED for the rest |
+| TRANSLATABLE | 1 376 closures | every instruction of the call-closure decodes and lowers | DEMONSTRATED |
+| (undecodable) | 2 052 | closure hits an instruction the translator rejects. **Unsupported instructions are errors, never skipped** | DEMONSTRATED |
+| LINKABLE | 736 | closure needs no symbol outside the binary | DEMONSTRATED |
+| BLOCKED (link) | 47 need external symbols (closures touching SwiftUI 130, Foundation 40, Combine 39) + 200 need `swift_getTypeByMangledNameInContext` | would need the Swift runtime or Apple frameworks in wasm | DEMONSTRATED |
+| RUNNABLE | 736 *candidates*. Only the 4 functions below were actually run | "runs without trapping" was checked only for those 4 | DEMONSTRATED for 4, INFERRED for the rest |
 | INVOCABLE | 3 (in the package) | callable from JS with runtime inputs | DEMONSTRATED (Node, Chromium) |
 | SEMANTICALLY_VERIFIED | 3 | KAT vs independent references (JS and Python transcriptions of the Swift source), at load time | DEMONSTRATED |
 | BLOCKED (semantic) | `BackgroundAudioPolicy.init(rawValue:)` | needs `swift_getTypeByMangledNameInContext` | DEMONSTRATED |

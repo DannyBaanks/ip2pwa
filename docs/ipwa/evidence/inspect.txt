@@ -1,7 +1,7 @@
 ISyMusic — io.github.dannybaanks.isymusic.ipwa 2.0.0+ipwa.1  (ipwa 0.1.0)
-digest 6973b6ec0635dc059ca8ad95e4d072bffbf586f44d96c708b92e0b42fc78b405
-file   3d88f4938d7fefd8178f4c5dbdf5ba9946e33b4dcb4554412fdcea2faece8996
-entries 101, 7239720 bytes uncompressed; layout {"contracts":2,"evidence":2,"integrity.sha256":1,"manifest.json":1,"native":16,"provenance":9,"resources":1,"wasm":3,"web":66}
+digest 7f1e95e355d7a982f6305523a7288b9708802f088eee4ac765cdf49ad715249b
+file   d6cb80ad86bb64e96cdec2bb2944787fe715494aedcb7d2a25dcb0acbb3a8786
+entries 101, 7239786 bytes uncompressed; layout {"contracts":2,"evidence":2,"integrity.sha256":1,"manifest.json":1,"native":16,"provenance":9,"resources":1,"wasm":3,"web":66}
 entry  web/index.html
 wasm   isywebkit.should_relaunch_on_foreground SEMANTICALLY_VERIFIED  product wasm/isywebkit.should_relaunch_on_foreground.wasm
 wasm   isywebkit.ip2pwa_probe             SEMANTICALLY_VERIFIED  probe wasm/isywebkit.ip2pwa_probe.wasm

@@ -60,10 +60,10 @@ At the time of writing the results were:
 
 | | value |
 |---|---|
-| package digest (sha256 of `integrity.sha256`) | `6973b6ec0635dc059ca8ad95e4d072bffbf586f44d96c708b92e0b42fc78b405` |
-| file sha256 | `3d88f4938d7fefd8178f4c5dbdf5ba9946e33b4dcb4554412fdcea2faece8996` |
-| entries / bytes | 101 entries, 2 032 946 B (7.2 MB uncompressed) |
-| translator commit recorded | `778dfc2` (zig 0.16.0) |
+| package digest (sha256 of `integrity.sha256`) | `7f1e95e355d7a982f6305523a7288b9708802f088eee4ac765cdf49ad715249b` |
+| file sha256 | `d6cb80ad86bb64e96cdec2bb2944787fe715494aedcb7d2a25dcb0acbb3a8786` |
+| entries / bytes | 101 entries, 2 033 003 B (7.2 MB uncompressed) |
+| translator commit recorded | `17ccce9` (merge of this branch with the rewritten master `8c4c5b5`; zig 0.16.0) |
 
 If you change any input, the digest changes. That is expected; compare two builds of *your*
 tree with `cmp`.

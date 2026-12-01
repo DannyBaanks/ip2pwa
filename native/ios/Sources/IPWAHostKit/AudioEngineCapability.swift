@@ -13,8 +13,10 @@
 // JS facade (ipwa/runtime/audio.js). The page never reads files: playback uses tokens
 // issued by FilesImportCapability (Swift cannot read OPFS).
 //
-// STATUS: CODE_WRITTEN. Never compiled or run (no Swift toolchain here). The behaviours
-// listed in docs/ipwa/CAPABILITY-MATRIX.md are design intent until run on a device.
+// STATUS: compiled and run in the iOS Simulator by CI (App/SelfTest.swift): load, play,
+// pause, seek, stop, EQ enable, spectrum, malformed-file rejection, plus an offline render
+// of AVAudioUnitEQ. Background audio, lock screen, interruptions and route changes need a
+// physical device and are NOT_DEMONSTRATED (docs/ipwa/CAPABILITY-MATRIX.md).
 #if canImport(AVFoundation) && canImport(MediaPlayer) && canImport(UIKit)
 import AVFoundation
 import Foundation

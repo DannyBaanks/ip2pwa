@@ -240,7 +240,8 @@ async function main() {
   evidence.labels = {
     'IPA functions translated + KAT-verified in Node at build time': 'DEMONSTRATED',
     'legacy ISyMusic wasm rejected by KATs': 'DEMONSTRATED',
-    'Swift host + audio adapter': 'NOT_DEMONSTRATED (source only, never compiled: no Swift toolchain)',
+    'Swift host + audio adapter compiled (iOS Simulator + iOS device SDK) and run in the iOS Simulator (CI job ios-host)': 'DEMONSTRATED',
+    'Swift host on a physical device (background audio, lock screen, interruptions, routes, signing)': 'NOT_DEMONSTRATED',
     'equivalence beyond the KAT vectors': 'INFERRED (sampled, not proven)',
   };
   fs.mkdirSync(path.join(stage, 'evidence'));
@@ -282,7 +283,7 @@ async function main() {
       { id: 'files.import', version: 1, required: true, resolution: ['swift-adapted', 'web'], permissions: ['files.user-selected'], note: 'native picker → sandboxed copy → opaque token (Swift cannot read OPFS)' },
       { id: 'lifecycle.foreground', version: 1, required: false, resolution: ['wasm', 'web', 'unavailable'], note: 'relaunch decision computed by the IPA function shouldRelaunchOnForeground (wasm)' },
     ],
-    native: { kind: 'source-only', path: 'native/ios', status: 'CODE_WRITTEN', evidence: 'NOT_DEMONSTRATED', note: 'Swift host (WKWebView + ipwa:// scheme + bridge) and AVAudioEngine adapter. Never compiled or run: no Swift/Xcode toolchain was available.' },
+    native: { kind: 'source-only', path: 'native/ios', status: 'EXECUTED', evidence: 'DEMONSTRATED', note: 'Swift host (WKWebView + ipwa:// scheme + bridge) and AVAudioEngine adapter. Compiled for the iOS Simulator and the iOS device SDK (unsigned) and run in the iOS Simulator by CI job ios-host (App/SelfTest.swift). Not run on a physical device; not signed.' },
     provenance: {
       sources: [
         { kind: 'git', repo: PIN.isymusicRepo, commit: PIN.isymusicCommit, role: 'web frontend', subtree: 'web' },

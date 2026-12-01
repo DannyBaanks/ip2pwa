@@ -1,4 +1,5 @@
-// Unit tests for the Foundation-only core (NOT RUN: no Swift toolchain was available).
+// Unit tests for the Foundation-only core. Run by CI job ios-host with `swift test` (macOS)
+// and `xcodebuild test` (iOS Simulator).
 // Vectors mirror tools/ipwa/test/*.test.mjs so both sides can be compared once compiled.
 import XCTest
 @testable import IPWACore

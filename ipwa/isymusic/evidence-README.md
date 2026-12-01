@@ -15,7 +15,9 @@ run in Node on the exact bytes that went into `wasm/`.
 
 What this package does NOT prove:
 
-- that the native iOS host or the AVAudioEngine adapter work (never compiled);
+- that the native iOS host or the AVAudioEngine adapter work on a physical device: they
+  were compiled and run in the iOS Simulator only (CI job `ios-host`); background audio,
+  lock screen, interruptions, routes and signing were not exercised;
 - that the translated functions equal the Swift originals on every input
   (KATs sample the input space; they include the edge cases that broke earlier
   translators, e.g. the `acc < 0` / csneg path);

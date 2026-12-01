@@ -166,6 +166,18 @@ enum SelfTest {
         }
         check("capability lifecycle.foreground resolved", caps["lifecycle.foreground"] as? String != nil, "\(caps["lifecycle.foreground"] ?? "nil")", required: false)
 
+        // Open question from the README: is ipwa:// a secure context in WKWebView?
+        let w = await json(wv, """
+            const o = { isSecureContext: window.isSecureContext, subtle: !!(window.crypto && crypto.subtle),
+              opfs: !!(navigator.storage && navigator.storage.getDirectory), serviceWorker: 'serviceWorker' in navigator,
+              indexedDB: typeof indexedDB !== 'undefined', origin: location.origin };
+            try { if (o.subtle) { await crypto.subtle.digest('SHA-256', new Uint8Array([1])); o.subtleWorks = true; } } catch (e) { o.subtleWorks = String(e); }
+            try { if (o.opfs) { await navigator.storage.getDirectory(); o.opfsWorks = true; } } catch (e) { o.opfsWorks = String(e); }
+            return JSON.stringify(o);
+            """)
+        info["webPlatform"] = w
+        check("ipwa:// is a secure context in WKWebView", w["isSecureContext"] as? Bool == true, "\(w)", required: false)
+
         let c = await json(wv, """
             const I = window.IPWA; const o = {};
             o.relaunch = (await I.call('isywebkit.should_relaunch_on_foreground', ['relaunchIfPlaying', true])).value;

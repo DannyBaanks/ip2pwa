@@ -1,6 +1,6 @@
-// Minimal app target for the IPWA host (CODE_WRITTEN, not compiled).
-// The verified package is expected at <bundle>/ISyMusic.ipwa.d/ — produced by
-// `node tools/ipwa/ipwa.mjs extract ISyMusic.ipwa App/Resources/ISyMusic.ipwa.d`.
+// App target for the IPWA host. Project: native/ios/project.yml (XcodeGen).
+// The verified package is bundled at <bundle>/ISyMusic.ipwa.d/, produced by
+// `node tools/ipwa/ipwa.mjs extract ISyMusic.ipwa native/ios/App/Resources/ISyMusic.ipwa.d`.
 #if canImport(SwiftUI) && canImport(UIKit)
 import IPWAHostKit
 import SwiftUI
@@ -8,24 +8,55 @@ import UIKit
 
 @main
 struct IPWAHostApp: App {
+    @StateObject private var host = HostModel()
     var body: some Scene {
-        WindowGroup { HostView().ignoresSafeArea() }
+        WindowGroup {
+            HostView(host: host)
+                .ignoresSafeArea()
+                // "Open in IPWAHost" from Files: the user chose this file; hand it to files.import.
+                .onOpenURL { url in try? host.controller?.importUserFile(at: url) }
+        }
     }
 }
 
-struct HostView: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
+@MainActor
+final class HostModel: ObservableObject {
+    private(set) var controller: IPWAWebViewController?
+    private(set) var packageRoot: URL?
+    private(set) var pin: String?
+
+    func makeRoot() -> UIViewController {
         guard let dir = Bundle.main.url(forResource: "ISyMusic.ipwa", withExtension: "d") else {
             return FailureViewController(message: "package not bundled")
         }
-        let pin = Bundle.main.object(forInfoDictionaryKey: "IPWAExpectedDigest") as? String
+        // An empty build setting means "no pin", never "pin to the empty string".
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "IPWAExpectedDigest") as? String)?.trimmingCharacters(in: .whitespaces)
+        pin = (raw?.isEmpty ?? true) ? nil : raw
+        packageRoot = dir
         do {
-            return IPWAWebViewController(package: try IPWAPackage(root: dir, expectedDigest: pin))
+            let vc = IPWAWebViewController(package: try IPWAPackage(root: dir, expectedDigest: pin))
+            controller = vc
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-IPWASelfTest") {
+                SelfTest.start(controller: vc, packageRoot: dir, pin: pin)
+            }
+            #endif
+            return vc
         } catch {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-IPWASelfTest") {
+                SelfTest.reportLaunchFailure(String(describing: error))
+            }
+            #endif
             // Never fall back to loading anything remote.
             return FailureViewController(message: String(describing: error))
         }
     }
+}
+
+struct HostView: UIViewControllerRepresentable {
+    let host: HostModel
+    func makeUIViewController(context: Context) -> UIViewController { host.makeRoot() }
     func updateUIViewController(_ vc: UIViewController, context: Context) {}
 }
 

@@ -125,3 +125,73 @@ jobs:
           path: |
             ${{ runner.temp }}/a.ipwa
             ${{ runner.temp }}/e2e.json
+
+  ios-host:
+    # Swift host (native/ios) on a macOS runner with Xcode: IPWACore built and tested on macOS,
+    # package tests in the iOS Simulator, IPWAHostKit + app compiled for the iOS device SDK
+    # (unsigned, not run), and the Debug app run in the iOS Simulator with the package built
+    # by the `ipwa` job (real WKWebView, real bridge, real AVAudioEngine). A simulator is NOT a
+    # physical device: background audio, lock screen, routes and interruptions stay untested.
+    name: iOS host (Swift build, simulator self-test)
+    needs: ipwa
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipwa-evidence
+          path: ${{ runner.temp }}/ev
+      - name: Toolchain and simulator
+        run: |
+          echo "::notice title=Toolchain::$(xcodebuild -version | tr '\n' ' ') · $(swift --version 2>&1 | head -n 1) · $(sw_vers -productVersion)"
+          SIM=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          c = sorted([(k, x) for k, v in d.items() if '.iOS-' in k for x in v if x['name'].startswith('iPhone')], key=lambda t: [int(p) for p in t[0].split('iOS-')[1].split('-')])
+          print(c[-1][1]['udid'], c[-1][0].split('.')[-1], c[-1][1]['name'], sep='|')")
+          echo "::notice title=Simulator::$SIM"
+          echo "SIM=${SIM%%|*}" >> "$GITHUB_ENV"
+      - name: IPWACore — swift build + swift test (macOS host)
+        if: ${{ !cancelled() }}
+        working-directory: native/ios
+        run: ./ci/step.sh "swift test (macOS)" swift test
+      - name: Package tests in the iOS Simulator (xcodebuild test)
+        if: ${{ !cancelled() }}
+        working-directory: native/ios
+        run: ./ci/step.sh "xcodebuild test (iOS Simulator)" xcodebuild test -scheme IPWAHost-Package -destination "id=$SIM" -derivedDataPath "$RUNNER_TEMP/dd-pkg"
+      - name: IPWAHostKit for the iOS device SDK (arm64, compile only)
+        if: ${{ !cancelled() }}
+        working-directory: native/ios
+        run: ./ci/step.sh "IPWAHostKit iOS device build" xcodebuild build -scheme IPWAHostKit -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/dd-kit"
+      - name: Bundle the verified package and generate the app project
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          node tools/ipwa/ipwa.mjs verify "$RUNNER_TEMP/ev/a.ipwa"
+          node tools/ipwa/ipwa.mjs extract "$RUNNER_TEMP/ev/a.ipwa" native/ios/App/Resources/ISyMusic.ipwa.d | tee "$RUNNER_TEMP/extract.txt"
+          DIGEST=$(grep -oE 'digest [0-9a-f]{64}' "$RUNNER_TEMP/extract.txt" | cut -d' ' -f2)
+          [ ${#DIGEST} -eq 64 ] || { echo "::error::no digest from extract"; exit 1; }
+          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          echo "::notice title=Bundled package::digest $DIGEST (pinned via IPWAExpectedDigest)"
+          brew install xcodegen > "$RUNNER_TEMP/brew.log" 2>&1 || { echo "::error::brew install xcodegen: $(tail -n 5 "$RUNNER_TEMP/brew.log" | tr '\n' ' ')"; exit 1; }
+          xcodegen generate --spec native/ios/App/project.yml
+      - name: App for the iOS Simulator (Debug)
+        if: ${{ !cancelled() }}
+        run: native/ios/ci/step.sh "IPWAHost app simulator build" xcodebuild build -project native/ios/App/IPWAHost.xcodeproj -scheme IPWAHost -configuration Debug -destination "id=$SIM" -derivedDataPath "$RUNNER_TEMP/dd-app" IPWA_EXPECTED_DIGEST="$DIGEST"
+      - name: App for the iOS device SDK (Release, unsigned, compile only)
+        if: ${{ !cancelled() }}
+        run: native/ios/ci/step.sh "IPWAHost app device build" xcodebuild build -project native/ios/App/IPWAHost.xcodeproj -scheme IPWAHost -configuration Release -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/dd-dev" IPWA_EXPECTED_DIGEST="$DIGEST" CODE_SIGNING_ALLOWED=NO
+      - name: Run the app in the iOS Simulator (self-test)
+        if: ${{ !cancelled() }}
+        run: native/ios/ci/simulator-selftest.sh "$SIM" "$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/IPWAHost.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-host-evidence
+          path: |
+            ${{ runner.temp }}/selftest
+            ${{ runner.temp }}/logs

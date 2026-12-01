@@ -2,3 +2,8 @@
 zig-out/
 evidence/*/_x/
 corpus/*/build/
+native/ios/App/Resources/
+native/ios/App/*.xcodeproj/
+native/ios/App/Info.plist
+native/ios/.build/
+native/ios/.swiftpm/

@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init) !void {
             const mem = isa.makeMem(a) catch |e| break :blk e;
             const p = isa.buildProgram(a, c) catch |e| break :blk e;
             const lay = isa.layout(a, mem) catch |e| break :blk e;
-            const m = wasm.emitModule(a, &p, &lay, 3) catch |e| break :blk e;
+            const m = wasm.emitModule(a, &p, &lay, 3, &.{}) catch |e| break :blk e;
             const name = try std.fmt.allocPrint(a, "{d}.wasm", .{i});
             const full = try std.fmt.allocPrint(a, "{s}/{s}", .{ out_dir, name });
             try cwd.writeFile(io, .{ .sub_path = full, .data = m.bytes });

@@ -242,6 +242,24 @@ in-image helper whose `x0` is a parameter, so the name is not recoverable at the
 call site. That needs a runtime resolver, not a peephole — it is the next step,
 and it is stated as such rather than papered over.
 
+### Field descriptors: names, never offsets
+
+`ip2pwa fields <ipa> [--sym <tipo>]` reads each type's `FieldDescriptor`.
+The record is `{Flags, MangledTypeName, FieldName}` — **there are no offsets in
+it**. TrackMetadata, 7 fields, as the binary declares them:
+
+```
+id           SSSg        artworkURL    URL?
+title        SSSg        canonicalURL  URL?
+artist       SSSg        durationMS    SiSg
+album        SSSg
+```
+
+Size, stride and alignment live in the value-witness table, which for these
+types is filled in by the runtime (`MetadataValues.h:167`, bit `Incomplete =
+0x00400000`). `docs/META-06-COMPLETITUD-REPORT.md` has the reasoning and the
+falsation.
+
 ## Runtime type resolver (and why it does not fire yet)
 
 The lookup is no longer a blind trap: the generated stub compares the incoming
@@ -336,6 +354,7 @@ src/wasm.zig                   ARM64 -> wasm32 AOT emitter
 src/extract.zig                symbol -> function bytes inside a Mach-O
 corpus/001_pure_arithmetic/    IP2PWA-001 source + native reference
 tools/gate.sh                  differential gate
+tools/layout_gate.sh           model reproduces the binary's own complete types
 tools/make_pwa.sh              assemble dist/
 dist/                          installable PWA hosting the translated module
 docs/                          architecture, reuse matrix, baseline, handoff

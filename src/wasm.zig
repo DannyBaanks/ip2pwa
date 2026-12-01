@@ -14,6 +14,7 @@
 const std = @import("std");
 const a64 = @import("a64.zig");
 const image_layout = @import("image.zig");
+const contracts_mod = @import("contracts.zig");
 
 pub const WasmError = error{
     Unsupported,
@@ -493,6 +494,12 @@ const Emitter = struct {
 
     // ---- memory ------------------------------------------------------------
     fn emitAddrOf(self: *Emitter, insn: a64.Insn) !void {
+        if (insn.lit) {
+            // LDR (literal): direccion ya resuelta en decode (espacio guest).
+            try self.i64c(@bitCast(insn.target));
+            try self.byte(op_i32_wrap_i64);
+            return;
+        }
         if (!insn.reg_off) {
             try self.getRegSp(insn.rn);
             if (insn.imm != 0) {
@@ -1416,6 +1423,7 @@ pub fn emitModule(
     program: *const a64.Program,
     img: *const image_layout.Layout,
     nargs: usize,
+    meta_pairs: []const a64.MetaPair,
 ) !struct { bytes: []u8, stats: TranslateStats } {
     _ = nargs;
     if (program.funcs.len == 0) return error.NoFunctions;
@@ -1439,7 +1447,7 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, 3);
+        try ulebList(&sec, alloc, 4);
         try sec.append(alloc, 0x60);
         try ulebList(&sec, alloc, 3);
         try sec.appendSlice(alloc, &[_]u8{ 0x7E, 0x7E, 0x7E });
@@ -1453,6 +1461,11 @@ pub fn emitModule(
         try sec.append(alloc, 0x7E);
         try ulebList(&sec, alloc, 1);
         try sec.append(alloc, 0x7F);
+        // type 3: ()->i32, para regbase
+        try sec.append(alloc, 0x60);
+        try ulebList(&sec, alloc, 0);
+        try ulebList(&sec, alloc, 1);
+        try sec.append(alloc, 0x7F);
         try appendSection(&module, alloc, 1, sec.items);
     }
 
@@ -1460,13 +1473,14 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, @intCast(program.funcs.len + 2 + program.externals.len));
+        try ulebList(&sec, alloc, @intCast(program.funcs.len + 3 + program.externals.len));
         try ulebList(&sec, alloc, 0); // trampoline
         try ulebList(&sec, alloc, 2); // resolve
         var i: usize = 0;
         while (i < program.funcs.len) : (i += 1) try ulebList(&sec, alloc, 1);
         i = 0;
         while (i < program.externals.len) : (i += 1) try ulebList(&sec, alloc, 1);
+        try ulebList(&sec, alloc, 3); // regbase ()->i32
         try appendSection(&module, alloc, 3, sec.items);
     }
 
@@ -1495,7 +1509,7 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, 2);
+        try ulebList(&sec, alloc, 3);
         try ulebList(&sec, alloc, 3);
         try sec.appendSlice(alloc, "run");
         try sec.append(alloc, 0x00);
@@ -1504,6 +1518,10 @@ pub fn emitModule(
         try sec.appendSlice(alloc, "memory");
         try sec.append(alloc, 0x02);
         try ulebList(&sec, alloc, 0);
+        try ulebList(&sec, alloc, 7);
+        try sec.appendSlice(alloc, "regbase");
+        try sec.append(alloc, 0x00);
+        try ulebList(&sec, alloc, @intCast(2 + program.funcs.len + program.externals.len));
         try appendSection(&module, alloc, 7, sec.items);
     }
 
@@ -1526,7 +1544,7 @@ pub fn emitModule(
     {
         var sec: std.ArrayList(u8) = .empty;
         defer sec.deinit(alloc);
-        try ulebList(&sec, alloc, @intCast(bodies.items.len + 2 + program.externals.len));
+        try ulebList(&sec, alloc, @intCast(bodies.items.len + 3 + program.externals.len));
 
         // trampoline
         {
@@ -1591,26 +1609,6 @@ pub fn emitModule(
             try sec.appendSlice(alloc, b.items);
         }
 
-        for (program.externals) |ext| {
-            var b: std.ArrayList(u8) = .empty;
-            defer b.deinit(alloc);
-            try ulebList(&b, alloc, 0); // no locals
-            if (ext.isIdentityShader()) {
-                // nothing to do: the argument is already in x0
-            } else if (isTypeLookupName(ext.name)) {
-                // runtime resolver: x0 is the address of a mangled-name literal
-                var e = Emitter{ .alloc = alloc, .reg_base = reg_base };
-                defer e.deinit();
-                try emitTypeStub(&e, program);
-                try b.appendSlice(alloc, e.code.items);
-            } else {
-                try b.append(alloc, op_unreachable);
-            }
-            try b.append(alloc, op_end);
-            try ulebList(&sec, alloc, @intCast(b.items.len));
-            try sec.appendSlice(alloc, b.items);
-        }
-
         for (bodies.items) |body| {
             var b: std.ArrayList(u8) = .empty;
             defer b.deinit(alloc);
@@ -1621,6 +1619,108 @@ pub fn emitModule(
             try ulebList(&b, alloc, 7);
             try b.append(alloc, 0x7E);
             try b.appendSlice(alloc, body);
+            try ulebList(&sec, alloc, @intCast(b.items.len));
+            try sec.appendSlice(alloc, b.items);
+        }
+        for (program.externals) |ext| {
+            var b: std.ArrayList(u8) = .empty;
+            defer b.deinit(alloc);
+            const two_reg = if (contracts_mod.find(ext.name)) |c| c.rets.len >= 2 else false;
+            // un temporal i64 solo cuando hace falta el stub de dos registros
+            try ulebList(&b, alloc, if (two_reg) 1 else 0);
+            if (two_reg) {
+                try ulebList(&b, alloc, 1); // un local en el grupo
+                try b.append(alloc, 0x7E); // i64
+            }
+            if (ext.isIdentityShader()) {
+                // nothing to do: the argument is already in x0
+            } else if (isTypeLookupName(ext.name)) {
+                // runtime resolver: x0 is the address of a mangled-name literal
+                var e = Emitter{ .alloc = alloc, .reg_base = reg_base };
+                defer e.deinit();
+                try emitTypeStub(&e, program);
+                try b.appendSlice(alloc, e.code.items);
+            } else if (std.mem.indexOf(u8, ext.name, "swift_getSingletonMetadata") != null and meta_pairs.len > 0) {
+                // META-02: la metadata ya existe en la imagen. Se devuelve la
+                // pareja (descriptor -> address point) con State = 0 (Complete),
+                // solo para descriptores verificados. Cualquier otro: trap.
+                for (meta_pairs) |mp| {
+                    try b.append(alloc, op_i32_const);
+                    try ulebList(&b, alloc, reg_base + 8);
+                    try b.append(alloc, op_i64_load);
+                    try ulebList(&b, alloc, 3);
+                    try ulebList(&b, alloc, 0);
+                    try b.append(alloc, op_i64_const);
+                    try slebList(&b, alloc, @bitCast(mp.desc));
+                    try b.append(alloc, op_i64_eq);
+                    try b.append(alloc, op_if);
+                    try b.append(alloc, 0x40);
+                    // x0 = metadata
+                    try b.append(alloc, op_i32_const);
+                    try ulebList(&b, alloc, reg_base);
+                    try b.append(alloc, op_i64_const);
+                    try slebList(&b, alloc, @bitCast(mp.meta));
+                    try b.append(alloc, op_i64_store);
+                    try ulebList(&b, alloc, 3);
+                    try ulebList(&b, alloc, 0);
+                    // x1 = State Complete (0)
+                    try b.append(alloc, op_i32_const);
+                    try ulebList(&b, alloc, reg_base + 8);
+                    try b.append(alloc, op_i64_const);
+                    try slebList(&b, alloc, 0);
+                    try b.append(alloc, op_i64_store);
+                    try ulebList(&b, alloc, 3);
+                    try ulebList(&b, alloc, 0);
+                    try b.append(alloc, op_return);
+                    try b.append(alloc, op_end);
+                }
+                try b.append(alloc, op_unreachable);
+            } else if (two_reg) {
+                // Contrato declarado (contracts.zig): x0 = arg ; x1 = 2*arg + 1
+                try b.append(alloc, op_i32_const);
+                try ulebList(&b, alloc, reg_base);
+                try b.append(alloc, op_i64_load);
+                try ulebList(&b, alloc, 3);
+                try ulebList(&b, alloc, 0);
+                try b.append(alloc, op_local_set);
+                try ulebList(&b, alloc, 0);
+                // x0 = t0, escrito explicitamente
+                try b.append(alloc, op_i32_const);
+                try ulebList(&b, alloc, reg_base);
+                try b.append(alloc, op_local_get);
+                try ulebList(&b, alloc, 0);
+                try b.append(alloc, op_i64_store);
+                try ulebList(&b, alloc, 3);
+                try ulebList(&b, alloc, 0);
+                // x1 = t0*2 + 1
+                try b.append(alloc, op_i32_const);
+                try ulebList(&b, alloc, reg_base + 8);
+                try b.append(alloc, op_local_get);
+                try ulebList(&b, alloc, 0);
+                try b.append(alloc, op_i64_const);
+                try slebList(&b, alloc, 2);
+                try b.append(alloc, op_i64_mul);
+                try b.append(alloc, op_i64_const);
+                try slebList(&b, alloc, 1);
+                try b.append(alloc, op_i64_add);
+                try b.append(alloc, op_i64_store);
+                try ulebList(&b, alloc, 3);
+                try ulebList(&b, alloc, 0);
+            } else {
+                try b.append(alloc, op_unreachable);
+            }
+            try b.append(alloc, op_end);
+            try ulebList(&sec, alloc, @intCast(b.items.len));
+            try sec.appendSlice(alloc, b.items);
+        }
+
+        {
+            var b: std.ArrayList(u8) = .empty;
+            defer b.deinit(alloc);
+            try ulebList(&b, alloc, 0);
+            try b.append(alloc, op_i32_const);
+            try ulebList(&b, alloc, reg_base);
+            try b.append(alloc, op_end);
             try ulebList(&sec, alloc, @intCast(b.items.len));
             try sec.appendSlice(alloc, b.items);
         }

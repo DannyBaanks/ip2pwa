@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>IPWA · runtime híbrido</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header>
+  <a href="../index.html" class="back">← ISyMusic</a>
+  <h1>IPWA <small>runtime v0.1 experimental</small></h1>
+</header>
+<main>
+  <section>
+    <h2>Paquete</h2>
+    <dl id="pkg"><dt>estado</dt><dd>cargando…</dd></dl>
+  </section>
+
+  <section>
+    <h2>WASM traducido del IPA</h2>
+    <p class="hint">Cada módulo se verifica con sha256 y luego con sus vectores de respuesta conocida (KAT) antes de exponerse. El estado efectivo nunca supera lo que se verificó aquí.</p>
+    <table id="mods"><thead><tr><th>módulo</th><th>rol</th><th>declarado</th><th>efectivo</th><th>KAT</th></tr></thead><tbody></tbody></table>
+    <div id="katfail"></div>
+  </section>
+
+  <section>
+    <h2>Invocar con entradas en tiempo de ejecución</h2>
+    <form id="inv">
+      <label>módulo <select id="mod"></select></label>
+      <div id="args"></div>
+      <div class="row">
+        <button type="submit">Ejecutar</button>
+        <button type="button" data-preset="0,1,-3">cneg 0 1 −3</button>
+        <button type="button" data-preset="7,11,13">7 11 13</button>
+        <button type="button" data-preset="-3447570584521229372,-2436469898645588932,976888125603">cneg grande</button>
+      </div>
+    </form>
+    <pre id="out" class="out">—</pre>
+  </section>
+
+  <section>
+    <h2>Capacidades (resolución dinámica)</h2>
+    <table id="caps"><thead><tr><th>capacidad</th><th>estrategia</th><th>motivo</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>Bridge nativo</h2>
+    <pre id="bridge" class="out">—</pre>
+  </section>
+
+  <section>
+    <h2>Controles negativos en vivo</h2>
+    <div class="row">
+      <button type="button" id="neg-tamper">WASM alterado (1 byte)</button>
+      <button type="button" id="neg-args">Argumentos inválidos</button>
+      <button type="button" id="neg-native">Capacidad nativa ausente</button>
+      <button type="button" id="neg-method">Método fuera del contrato</button>
+      <button type="button" id="neg-legacy">WASM heredado de ISyMusic</button>
+    </div>
+    <pre id="neg" class="out">—</pre>
+  </section>
+</main>
+<script type="module" src="panel.js"></script>
+</body>
+</html>

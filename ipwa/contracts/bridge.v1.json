@@ -1,0 +1,239 @@
+{
+  "contract": "ipwa.bridge.v1",
+  "version": 1,
+  "policy": {
+    "default": "deny",
+    "origin": "ipwa://app",
+    "mainFrameOnly": true,
+    "remoteContent": "deny",
+    "arbitraryNativeCalls": "never",
+    "note": "Only the capabilities and methods listed here exist. The host refuses anything else, the JS side refuses to send it, and both validate arguments and results against these schemas."
+  },
+  "limits": {
+    "defaultTimeoutMs": 5000,
+    "maxTimeoutMs": 120000,
+    "maxMessageBytes": 65536,
+    "maxInFlight": 32
+  },
+  "errors": [
+    "IPWA_E_INVALID_ARGS",
+    "IPWA_E_CAPABILITY_UNAVAILABLE",
+    "IPWA_E_PERMISSION_DENIED",
+    "IPWA_E_METHOD_DENIED",
+    "IPWA_E_TIMEOUT",
+    "IPWA_E_CANCELLED",
+    "IPWA_E_PROTOCOL",
+    "IPWA_E_NATIVE_FAILURE",
+    "IPWA_E_ORIGIN_DENIED",
+    "IPWA_E_VERSION"
+  ],
+  "hello": {
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "host", "capabilities"],
+      "properties": {
+        "protocol": { "const": "ipwa.bridge.v1" },
+        "host": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "platform"],
+          "properties": {
+            "name": { "type": "string", "maxLength": 64 },
+            "version": { "type": "string", "maxLength": 32 },
+            "platform": { "enum": ["ios", "ipados", "macos-catalyst", "test-double"] }
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "version", "impl", "permissions"],
+            "properties": {
+              "id": { "type": "string", "maxLength": 64 },
+              "version": { "type": "integer", "minimum": 1, "maximum": 16 },
+              "impl": { "enum": ["swift-adapted", "swift-original", "linked-native"] },
+              "permissions": {
+                "type": "object",
+                "additionalProperties": { "enum": ["granted", "denied", "prompt"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "audio.playback": {
+      "version": 1,
+      "events": ["audio.state", "audio.interruption", "audio.route", "audio.ended", "audio.remoteCommand"],
+      "methods": {
+        "load": {
+          "args": {
+            "type": "object", "additionalProperties": false, "required": ["token"],
+            "properties": {
+              "token": { "type": "string", "pattern": "^imp_[A-Za-z0-9]{16,64}$" },
+              "startAt": { "type": "number", "minimum": 0, "maximum": 86400 },
+              "title": { "type": "string", "maxLength": 256 },
+              "artist": { "type": "string", "maxLength": 256 }
+            }
+          },
+          "result": { "$ref": "#/$defs/audioState" }
+        },
+        "play": { "args": { "$ref": "#/$defs/empty" }, "result": { "$ref": "#/$defs/audioState" } },
+        "pause": { "args": { "$ref": "#/$defs/empty" }, "result": { "$ref": "#/$defs/audioState" } },
+        "stop": { "args": { "$ref": "#/$defs/empty" }, "result": { "$ref": "#/$defs/audioState" } },
+        "getState": { "args": { "$ref": "#/$defs/empty" }, "result": { "$ref": "#/$defs/audioState" } },
+        "seek": {
+          "args": { "type": "object", "additionalProperties": false, "required": ["position"], "properties": { "position": { "type": "number", "minimum": 0, "maximum": 86400 } } },
+          "result": { "$ref": "#/$defs/audioState" }
+        },
+        "setVolume": {
+          "args": { "type": "object", "additionalProperties": false, "required": ["volume"], "properties": { "volume": { "type": "number", "minimum": 0, "maximum": 1 } } },
+          "result": { "$ref": "#/$defs/audioState" }
+        }
+      }
+    },
+    "audio.equalizer": {
+      "version": 1,
+      "events": [],
+      "methods": {
+        "setEqualizer": {
+          "args": {
+            "type": "object", "additionalProperties": false, "required": ["bands", "preampDb"],
+            "properties": {
+              "preampDb": { "type": "number", "minimum": -24, "maximum": 6 },
+              "bands": {
+                "type": "array", "minItems": 1, "maxItems": 16,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["type", "frequency", "gainDb", "bandwidthOct"],
+                  "properties": {
+                    "type": { "enum": ["parametric", "lowShelf", "highShelf"] },
+                    "frequency": { "type": "number", "minimum": 20, "maximum": 20000 },
+                    "gainDb": { "type": "number", "minimum": -12, "maximum": 12 },
+                    "bandwidthOct": { "type": "number", "minimum": 0.05, "maximum": 5 }
+                  }
+                }
+              }
+            }
+          },
+          "result": { "$ref": "#/$defs/eqState" }
+        },
+        "enableEqualizer": {
+          "args": { "type": "object", "additionalProperties": false, "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } },
+          "result": { "$ref": "#/$defs/eqState" }
+        }
+      }
+    },
+    "audio.spectrum": {
+      "version": 1,
+      "events": [],
+      "methods": {
+        "getSpectrum": {
+          "args": { "type": "object", "additionalProperties": false, "required": ["bins"], "properties": { "bins": { "enum": [16, 32, 64, 128] } } },
+          "result": {
+            "type": "object", "additionalProperties": false, "required": ["bins", "sampleRate", "frameTime"],
+            "properties": {
+              "bins": { "type": "array", "minItems": 16, "maxItems": 128, "items": { "type": "number", "minimum": 0, "maximum": 1 } },
+              "sampleRate": { "type": "number", "minimum": 8000, "maximum": 192000 },
+              "frameTime": { "type": "number", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "audio.session.background": {
+      "version": 1,
+      "events": [],
+      "methods": {
+        "getSession": {
+          "args": { "$ref": "#/$defs/empty" },
+          "result": {
+            "type": "object", "additionalProperties": false, "required": ["category", "active", "backgroundModeDeclared"],
+            "properties": {
+              "category": { "enum": ["playback", "ambient", "soloAmbient", "other"] },
+              "active": { "type": "boolean" },
+              "backgroundModeDeclared": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "files.import": {
+      "version": 1,
+      "events": [],
+      "methods": {
+        "pick": {
+          "permission": "files.user-selected",
+          "args": { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "audio" }, "multiple": { "type": "boolean" } } },
+          "result": {
+            "type": "object", "additionalProperties": false, "required": ["imports"],
+            "properties": {
+              "imports": {
+                "type": "array", "maxItems": 64,
+                "items": {
+                  "type": "object", "additionalProperties": false, "required": ["token", "name", "size", "sha256"],
+                  "properties": {
+                    "token": { "type": "string", "pattern": "^imp_[A-Za-z0-9]{16,64}$" },
+                    "name": { "type": "string", "maxLength": 256 },
+                    "size": { "type": "integer", "minimum": 0 },
+                    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "release": {
+          "args": { "type": "object", "additionalProperties": false, "required": ["token"], "properties": { "token": { "type": "string", "pattern": "^imp_[A-Za-z0-9]{16,64}$" } } },
+          "result": { "type": "object", "additionalProperties": false, "required": ["released"], "properties": { "released": { "type": "boolean" } } }
+        }
+      }
+    },
+    "lifecycle.foreground": {
+      "version": 1,
+      "events": ["lifecycle.phase"],
+      "methods": {
+        "getPhase": {
+          "args": { "$ref": "#/$defs/empty" },
+          "result": { "type": "object", "additionalProperties": false, "required": ["phase"], "properties": { "phase": { "enum": ["active", "inactive", "background"] } } }
+        }
+      }
+    }
+  },
+  "eventSchemas": {
+    "audio.state": { "$ref": "#/$defs/audioState" },
+    "audio.interruption": { "type": "object", "additionalProperties": false, "required": ["phase"], "properties": { "phase": { "enum": ["began", "ended"] }, "shouldResume": { "type": "boolean" } } },
+    "audio.route": { "type": "object", "additionalProperties": false, "required": ["reason"], "properties": { "reason": { "enum": ["newDevice", "oldDeviceUnavailable", "categoryChange", "override", "other"] }, "output": { "type": "string", "maxLength": 64 } } },
+    "audio.ended": { "type": "object", "additionalProperties": false, "required": ["token"], "properties": { "token": { "type": "string", "maxLength": 80 } } },
+    "audio.remoteCommand": { "type": "object", "additionalProperties": false, "required": ["command"], "properties": { "command": { "enum": ["play", "pause", "togglePlayPause", "nextTrack", "previousTrack", "changePlaybackPosition"] }, "position": { "type": "number", "minimum": 0 } } },
+    "lifecycle.phase": { "type": "object", "additionalProperties": false, "required": ["phase"], "properties": { "phase": { "enum": ["active", "inactive", "background"] } } }
+  },
+  "$defs": {
+    "empty": { "type": "object", "additionalProperties": false, "properties": {} },
+    "audioState": {
+      "type": "object", "additionalProperties": false,
+      "required": ["owner", "state", "position", "duration", "volume", "token", "eqEnabled"],
+      "properties": {
+        "owner": { "enum": ["native", "web"] },
+        "state": { "enum": ["idle", "loading", "ready", "playing", "paused", "stopped", "interrupted", "error"] },
+        "position": { "type": "number", "minimum": 0 },
+        "duration": { "type": ["number", "null"], "minimum": 0 },
+        "volume": { "type": "number", "minimum": 0, "maximum": 1 },
+        "token": { "type": ["string", "null"], "maxLength": 80 },
+        "eqEnabled": { "type": "boolean" },
+        "error": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "eqState": {
+      "type": "object", "additionalProperties": false, "required": ["enabled", "bands", "preampDb"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bands": { "type": "integer", "minimum": 0, "maximum": 16 },
+        "preampDb": { "type": "number", "minimum": -24, "maximum": 6 }
+      }
+    }
+  }
+}

@@ -1,0 +1,626 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DannyBaanks/ip2pwa/docs/ipwa/manifest.schema.json",
+  "title": "IPWA manifest v0.1 (experimental)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "formatVersion",
+    "package",
+    "runtime",
+    "web",
+    "wasm",
+    "capabilities",
+    "native",
+    "provenance",
+    "evidence",
+    "integrity"
+  ],
+  "properties": {
+    "format": {
+      "const": "ipwa"
+    },
+    "formatVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "licenses"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){2,}$",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "licenses": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "component",
+              "spdx"
+            ],
+            "properties": {
+              "component": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "spdx": {
+                "type": "string",
+                "pattern": "^([A-Za-z0-9.+-]+|NOASSERTION)$"
+              },
+              "file": {
+                "$ref": "#/$defs/relpath"
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "bridge"
+      ],
+      "properties": {
+        "min": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "bridge": {
+          "const": "ipwa.bridge.v1"
+        }
+      }
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "entry",
+        "remoteContent",
+        "network"
+      ],
+      "properties": {
+        "root": {
+          "const": "web/"
+        },
+        "entry": {
+          "$ref": "#/$defs/relpath"
+        },
+        "remoteContent": {
+          "const": "deny"
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "connect",
+            "img"
+          ],
+          "properties": {
+            "connect": {
+              "$ref": "#/$defs/origins"
+            },
+            "img": {
+              "$ref": "#/$defs/origins"
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        }
+      }
+    },
+    "wasm": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/wasmModule"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/capability"
+      }
+    },
+    "native": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path",
+            "status",
+            "evidence"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "source-only",
+                "prebuilt-unsigned"
+              ]
+            },
+            "path": {
+              "$ref": "#/$defs/relpath"
+            },
+            "status": {
+              "enum": [
+                "CODE_WRITTEN",
+                "COMPILED",
+                "EXECUTED",
+                "HARDWARE_VALIDATED"
+              ]
+            },
+            "evidence": {
+              "enum": [
+                "DEMONSTRATED",
+                "INFERRED",
+                "NOT_DEMONSTRATED",
+                "FAILED"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        }
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources",
+        "builder",
+        "patches"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "builder": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tool",
+            "version",
+            "translator"
+          ],
+          "properties": {
+            "tool": {
+              "const": "ipwa"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z.-]+)?$"
+            },
+            "translator": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo",
+                "commit",
+                "dirty",
+                "zig"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+                },
+                "commit": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "dirty": {
+                  "type": "boolean"
+                },
+                "zig": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z.-]+)?$"
+                }
+              }
+            },
+            "sourceDateEpoch": {
+              "type": "integer",
+              "minimum": 315532800,
+              "maximum": 4102444800
+            }
+          }
+        },
+        "patches": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256",
+              "appliesTo"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/relpath"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "appliesTo": {
+                "type": "string",
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "labels"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/relpath"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "DEMONSTRATED",
+              "INFERRED",
+              "NOT_DEMONSTRATED",
+              "FAILED"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "file",
+        "scope"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "sha256"
+        },
+        "file": {
+          "const": "integrity.sha256"
+        },
+        "scope": {
+          "const": "integrity-only-not-authenticity"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "relpath": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))(?!.*//)[A-Za-z0-9._@+~-]+(/[A-Za-z0-9._@+~ -]+)*$",
+      "maxLength": 240
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "origins": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(https:|https://[a-z0-9.-]+(:[0-9]{1,5})?|https://\\*\\.[a-z0-9.-]+)$"
+      }
+    },
+    "argSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,31}$"
+        },
+        "type": {
+          "enum": [
+            "i64",
+            "bool",
+            "enum"
+          ]
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      }
+    },
+    "wasmModule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "sha256",
+        "size",
+        "abi",
+        "export",
+        "args",
+        "returns",
+        "status",
+        "provenance"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9_]+)+$",
+          "maxLength": 96
+        },
+        "path": {
+          "$ref": "#/$defs/relpath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 33554432
+        },
+        "abi": {
+          "const": "ip2pwa.run3.i64.v0"
+        },
+        "export": {
+          "const": "run"
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/argSpec"
+          }
+        },
+        "returns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "i64",
+                "bool"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "status": {
+          "enum": [
+            "DISCOVERED",
+            "TRANSLATABLE",
+            "LINKABLE",
+            "RUNNABLE",
+            "INVOCABLE",
+            "SEMANTICALLY_VERIFIED",
+            "BLOCKED",
+            "FAILED"
+          ]
+        },
+        "role": {
+          "enum": [
+            "product",
+            "probe",
+            "negative-control"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/relpath"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "required",
+        "resolution"
+      ],
+      "properties": {
+        "id": {
+          "enum": [
+            "audio.playback",
+            "audio.equalizer",
+            "audio.spectrum",
+            "audio.session.background",
+            "files.import",
+            "lifecycle.foreground"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "resolution": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "web",
+              "wasm",
+              "swift-adapted",
+              "swift-original",
+              "linked-native",
+              "fallback",
+              "unavailable"
+            ]
+          }
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "audio.background",
+              "files.user-selected"
+            ]
+          }
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "repo",
+            "commit",
+            "role"
+          ],
+          "properties": {
+            "kind": {
+              "const": "git"
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "role": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "subtree": {
+              "$ref": "#/$defs/relpath"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "sha256",
+            "size",
+            "signed",
+            "role"
+          ],
+          "properties": {
+            "kind": {
+              "const": "ipa"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+\\.ipa$"
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "signed": {
+              "type": "boolean"
+            },
+            "role": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "origin": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        }
+      ]
+    }
+  }
+}

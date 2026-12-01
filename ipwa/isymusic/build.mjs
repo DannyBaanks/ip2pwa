@@ -216,8 +216,16 @@ async function main() {
   fs.mkdirSync(path.join(stage, 'contracts'));
   fs.copyFileSync(path.join(REPO, 'ipwa/contracts/bridge.v1.json'), path.join(stage, 'contracts/bridge.v1.json'));
   fs.copyFileSync(path.join(REPO, 'docs/ipwa/manifest.schema.json'), path.join(stage, 'contracts/ipwa-manifest.schema.json'));
-  const nativeSrc = path.join(REPO, 'native/ios');
-  fs.cpSync(nativeSrc, path.join(stage, 'native/ios'), { recursive: true });
+  // Host source = git-tracked files under native/ios (working-tree contents), minus the CI
+  // tooling in native/ios/ci. A recursive copy would also pick up untracked build output
+  // (.build/, .swiftpm/, a generated .xcodeproj) or an extracted package in App/Resources/,
+  // making the digest depend on whatever happens to be on disk.
+  const nativeFiles = sh('git', ['-C', REPO, 'ls-files', '-z', '--', 'native/ios']).split('\0')
+    .filter((f) => f && !f.startsWith('native/ios/ci/')).sort();
+  for (const f of nativeFiles) {
+    fs.mkdirSync(path.dirname(path.join(stage, f)), { recursive: true });
+    fs.copyFileSync(path.join(REPO, f), path.join(stage, f));
+  }
   fs.mkdirSync(path.join(stage, 'resources/licenses'), { recursive: true });
   fs.copyFileSync(path.join(src, 'LICENSE'), path.join(stage, 'resources/licenses/ISyMusic-LICENSE.txt'));
   const patchEntries = patches.map((p) => {

@@ -1,14 +1,16 @@
 # Matriz de gates — 2026-11-30 (Phase III)
 
-Rama `exp/abi-recovery`. Base `a67062e`.
+Rama `exp/abi-recovery`. Base `a67062e` + META-06.
 
 | Gate | Resultado | Evidencia |
 |---|---|---|
 | BASE-01 | **DEMONSTRATED** | HEADs reproducidos; los cuatro gates anteriores verdes antes y después. **Nota:** `ISyMusic` estaba en `4ecb409` y ahora está en `f374256` (commit de otro agente, `dirty=0`); no se tocó |
 | ISA-01 | **DEMONSTRATED** | `LDR (literal)` (0x581DFFE0 en `0x15a94`) en decoder/intérprete/WASM + 3 tests; `docs/ISA-01-REPORT.md` |
 | ACCESSOR-01 | **DEMONSTRATED** (cobertura) · 0/5 con metadata completa | 5/5 traducen; 4/5 llegan a la metadata, pero el artefacto la marca `Incomplete` y el shim ahora falla en vez de inventar `Complete`; `ContentView` (camino rápido) sí es completa 16/16; `docs/ACCESSOR-01-REPORT.md` |
-| ORACLE-01 | **DEMONSTRATED** | oráculo Swift 6.4 Linux ejecutable: `Empty 0/1/1`, `OneField 8/8/8`, `TwoFields 9/16/8`, `TrackMetadataLikeness 105/112/8`; `corpus/009_swift_layout_oracle/` |
-| META-05 | **DEMONSTRATED** | causa raíz: `Incomplete = 0x00400000` (`MetadataValues.h:167`); los tipos con ese bit tienen size/stride placeholder y el shim ya no los devuelve como Complete. Validación de layout de un tipo con campos: **NOT_DEMONSTRATED** (requiere completar la metadata) |
+| ORACLE-01 | **DEMONSTRATED**, con corrección | oráculo Swift 6.4 Linux ejecutable: `Empty 0/1/1`, `OneField 8/8/8`, `TwoFields 9/16/8`, `TrackMetadataLikeness 105/112/8`; `corpus/009_swift_layout_oracle/`. **Corrección META-06:** `ProviderSnapshotLikeness 171/176` no describía al tipo real (usaba `PlaybackLikeness` 3×Int y `CapabilitiesLikeness` 3×Bool); los reales son `PlaybackSnapshot` 33/40 y `ProviderCapabilities` 7/7, luego el valor correcto es **184/184** |
+| META-05 | **DEMONSTRATED** | causa raíz: `Incomplete = 0x00400000` (`MetadataValues.h:167`); los tipos con ese bit tienen size/stride placeholder y el shim ya no los devuelve como Complete |
+| META-06 | **DEMONSTRATED** | el bloqueo queda caracterizado: los 4 tipos declaran `initKind=1` (`SingletonMetadataInitialization`) y su `CompletionFunction` vale 0 en el archivo — el completer vive en `libswiftCore`, no en la imagen. El `FieldDescriptor` **no contiene offsets**: sólo `{Flags, MangledTypeName, FieldName}`. `docs/META-06-COMPLETITUD-REPORT.md` |
+| LAYOUT-01 | **INFERRED** (gate `GATE PASSED`) | modelo elemental `String=16, String?=16, URL?=16, Int=8, Int?=9, Bool=1, Double?=9`, align = máximo de los campos. Reproduce **5/5** tipos completos con campos del artefacto (`ProviderCapabilities 7/7`, `PlaybackProbe 2/2`, `PlaybackSnapshot 33/40`, `BrowserConfiguration 43/48`, `PageMetadata 136/136`). De ahí `TrackMetadata = 105/112`. Gate: `tools/layout_gate.sh` + `tools/check_layout.mjs` |
 | G07.4 | **NOT_DEMONSTRATED** | no se implementó resolución efectiva entre imágenes; sólo identificación (fase anterior) |
 | G07.5 | **NOT_DEMONSTRATED** | sin ejecución semántica externa |
 | G09+ | **DEMONSTRATED** parcial | el retorno de dos registros se preserva en rutas reales adicionales: los 4 accessors ejecutados devuelven `x0` y `x1=0` |
@@ -43,10 +45,23 @@ Rama `exp/abi-recovery`. Base `a67062e`.
 
 ## Próximo experimento falsable
 
-> Completar la metadata de `TrackMetadata` es factible con los datos del
-> artefacto: el field descriptor da 7 campos y sus tipos, y el layout resultante
-> coincide con el oráculo (105/112/8, o el valor Darwin justificado).
+> El modelo elemental de LAYOUT-01 se sostiene contra **todos** los tipos
+> completos con campos del artefacto, incluidos los que mezclan `class`,
+> `Array`, `Dictionary` y `enum` con payload.
 
-Falsación: si algún campo requiere metadata a su vez incompleta (recursión que no
-termina) o el field descriptor no basta para derivar offsets, la completitud no
-se puede lograr estáticamente y hay que declarar el límite.
+Estado tras META-06: la premisa anterior («el field descriptor basta para
+derivar offsets») **quedó falsada** — el record no contiene offsets. La vía que
+sí funciona es calibrar contra los tipos completos del propio binario.
+
+Falsación: si un tipo completo con un campo compuesto no resuelto (`class`,
+`Array`, `Dictionary`, enum con payload) no cuadra con el modelo, el modelo es
+incompleto y `TrackMetadata = 105/112` deja de ser sostenible como INFERRED.
+Hay 40 tipos completos en la imagen, así que la prueba es ampliable sin salir
+del artefacto.
+
+### Lo que NO se puede hacer
+
+Completar la metadata en runtime: el `MetadataCompleter` de los 4 tipos
+incompletos es un GOT slot a 0 en el archivo. Requiere `libswiftCore` o el
+toolchain Apple (TOOLCHAIN-01 sigue abierto: el SDK iPhoneOS27.3 exige
+`swiftlang-6.4.2`, no el `swift-6.4.2-RELEASE` de Linux).

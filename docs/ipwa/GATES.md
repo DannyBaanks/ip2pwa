@@ -31,7 +31,7 @@ The gate numbering below is this project's mapping of the Phase V brief, by cont
 |---|---|---|---|---|
 | IPWA-01 | spec v0.1 + JSON Schemas, generated from the normative schema, drift-checked | executed | DEMONSTRATED | `SPEC-v0.1.md`, `gen-schema --check` |
 | IPWA-02 | strict manifest validation (strict JSON, closed schema, semantics, versions) | executed | DEMONSTRATED | `package.test.mjs`, `runtime-core.test.mjs` |
-| IPWA-03 | reproducible build: two builds byte-identical | executed | DEMONSTRATED | local `cmp` (twice this session), CI job |
+| IPWA-03 | reproducible build: two builds byte-identical | executed | DEMONSTRATED | local `cmp` (several times, including after committing); CI job `IPWA` green (build twice + `cmp`, verify, differential, E2E on the runner's Google Chrome) |
 | IPWA-04 | build / inspect / verify / extract CLI with meaningful exit codes | executed | DEMONSTRATED | `package.test.mjs` (CLI test), `evidence/inspect.txt`, `verify-kat.txt` |
 | IPWA-05 | hostile packages rejected (traversal, duplicates, symlinks, malformed, bombs, limits, polyglots) | executed | DEMONSTRATED | `zip.test.mjs` (33) |
 | IPWA-06 | tampering detected; integrity ≠ authenticity; pinning works | executed | DEMONSTRATED | `package.test.mjs` |

@@ -123,5 +123,10 @@ The `ipwa` job in `.github/workflows/ci.yml` runs steps 1–5 on ubuntu-latest:
 - the differential test;
 - the Chromium E2E.
 
-It uploads the package and `e2e.json` as an artifact. The Swift host is not built in CI,
+It uploads the package and `e2e.json` as an artifact, and writes the E2E summary as a
+check-run annotation.
+
+On the current `ubuntu-latest` image (Ubuntu 26.04), Playwright 1.57 refuses to install its
+Chromium ("does not support chromium on ubuntu26.04-x64"). The job then falls back to the
+runner's preinstalled Google Chrome and says so in an annotation. The Swift host is not built in CI,
 because there is no macOS/Xcode job.

@@ -114,6 +114,7 @@ jobs:
           set +e
           node tools/ipwa/e2e/browser.mjs --url http://127.0.0.1:8080 --modules "$RUNNER_TEMP/pw/node_modules" --chromium "$BROWSER" --json "$RUNNER_TEMP/e2e.json" 2>&1 | tee "$RUNNER_TEMP/e2e.txt"; rc=$?
           # logs/artifacts may be unreachable for some readers: surface failures as annotations
+          echo "::notice title=E2E result::$(grep -E 'browser checks passed' "$RUNNER_TEMP/e2e.txt" | tail -n 1)"
           grep -E '^FAIL ' "$RUNNER_TEMP/e2e.txt" | head -9 | while read -r l; do echo "::error title=E2E::${l:0:900}"; done
           [ $rc -eq 0 ] || echo "::error title=E2E exit $rc::$(grep -vE '^(PASS|FAIL) ' "$RUNNER_TEMP/e2e.txt" | tail -n 12 | tr '\n' ' ' | cut -c1-900)"
           exit $rc

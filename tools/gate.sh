@@ -110,7 +110,8 @@ want 001 && run_corpus "IP2PWA-001 pure arithmetic" "$ROOT/corpus/001_pure_arith
   "123456789 987654321 -42" \
   "-9223372036854775807 1 1" \
   "4294967296 65535 3" \
-  "1000003 1000003 1000003"
+  "1000003 1000003 1000003" \
+  "0 1 -3"
 
 want 002 && run_corpus "IP2PWA-002 memory and state" "$ROOT/corpus/002_memory_state" ip2pwa_state "" \
   "2 0 0" \

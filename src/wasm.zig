@@ -485,6 +485,12 @@ const Emitter = struct {
 
     // ---- memory ------------------------------------------------------------
     fn emitAddrOf(self: *Emitter, insn: a64.Insn) !void {
+        if (insn.lit) {
+            // LDR (literal): direccion ya resuelta en decode (espacio guest).
+            try self.i64c(@bitCast(insn.target));
+            try self.byte(op_i32_wrap_i64);
+            return;
+        }
         if (!insn.reg_off) {
             try self.getRegSp(insn.rn);
             if (insn.imm != 0) {

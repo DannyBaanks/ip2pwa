@@ -87,6 +87,9 @@ pub const Insn = struct {
     size: u8 = 8,
     target: u64 = 0,
     reg_off: bool = false,
+    /// LDR (literal): la direccion efectiva es `target` (PC-relativa, ya
+    /// resuelta en decode), no rn+imm.
+    lit: bool = false,
     opt: u8 = 3,
     ldopc: u2 = 0, // 0 store, 1 zero-extend load, 2 sign->64, 3 sign->32
 
@@ -166,6 +169,25 @@ fn decodeBitMasks(sf: u1, n_bit: u1, imms: u6, immr: u6) ?u64 {
 pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     var i: Insn = .{ .addr = addr, .raw = w, .op = .nop };
     const sf: u8 = @intCast(bit(w, 31));
+
+    // ---- LDR (literal): opc 011 0 00 imm19 Rt
+    //      opc 00 -> LDR Wt (zero-extend), 01 -> LDR Xt, 10 -> LDRSW,
+    //      11 -> PRFM (no soportado). La direccion se resuelve aqui una sola
+    //      vez y se guarda en `target` (PC-relativa, 21 bits con signo).
+    if ((w & 0x3B000000) == 0x18000000) {
+        const opc: u2 = @intCast(w >> 30);
+        if (opc == 3) return error.Unsupported; // PRFM
+        const imm19 = signExtend((w >> 5) & 0x7FFFF, 19);
+        const off: i64 = imm19 << 2;
+        i.op = .ldr;
+        i.rd = @intCast(w & 0x1F);
+        i.lit = true;
+        i.target = @bitCast(@as(i64, @bitCast(addr)) +% off);
+        i.size = if (opc == 1) 8 else 4;
+        i.ldopc = if (opc == 2) 2 else 1;
+        return i;
+    }
+
 
     // ---- NOP / RET / BR
     if (w == 0xD503201F) {
@@ -1285,6 +1307,7 @@ fn extendedOperand(m: *Machine, insn: Insn) u64 {
 
 /// Address used by a single load/store, honouring pre/post-index.
 fn memAddr(m: *Machine, insn: Insn) u64 {
+    if (insn.lit) return insn.target;
     const base = readRegSp(m, insn.rn, 8);
     if (insn.reg_off) return base +% effectiveOffset(m, insn);
     const off: u64 = @bitCast(insn.imm);
@@ -1344,4 +1367,39 @@ test "hi condition is unsigned greater" {
     try std.testing.expect(m.flags.eval(0x8)); // hi
     setSubFlags(&m, 3, 3, 0, 8);
     try std.testing.expect(!m.flags.eval(0x8));
+}
+
+const testing = std.testing;
+
+test "LDR literal 64-bit: direccion PC-relativa resuelta en decode" {
+    // 0x581DFFE0 == `ldr x0, #0x3bffc` en 0x15a94 (accessor real de AppModel).
+    const insn = try decode(0x581DFFE0, 0x15a94);
+    try testing.expectEqual(Op.ldr, insn.op);
+    try testing.expect(insn.lit);
+    try testing.expectEqual(@as(u8, 0), insn.rd);
+    try testing.expectEqual(@as(u8, 8), insn.size);
+    try testing.expectEqual(@as(u64, 0x15a94 + 0x3bffc), insn.target);
+}
+
+test "LDR literal 32-bit zero-extiende y LDRSW firma" {
+    const w32: u32 = (0b00 << 30) | (0b011 << 27) | (4 << 5) | 3; // ldr w3, #16
+    const i32i = try decode(w32, 0x1000);
+    try testing.expectEqual(@as(u8, 4), i32i.size);
+    try testing.expectEqual(@as(u2, 1), i32i.ldopc);
+    try testing.expectEqual(@as(u64, 0x1010), i32i.target);
+
+    const wsw: u32 = (0b10 << 30) | (0b011 << 27) | (4 << 5) | 3; // ldrsw x3, #16
+    const isw = try decode(wsw, 0x2000);
+    try testing.expectEqual(@as(u8, 4), isw.size);
+    try testing.expectEqual(@as(u2, 2), isw.ldopc);
+    try testing.expectEqual(@as(u64, 0x2010), isw.target);
+}
+
+test "LDR literal negativo apunta hacia atras; PRFM se rechaza" {
+    const wneg: u32 = (0b01 << 30) | (0b011 << 27) | @as(u32, @bitCast(@as(i32, -4) & 0x7FFFF)) << 5 | 1;
+    const ineg = try decode(wneg, 0x3000);
+    try testing.expectEqual(@as(u64, 0x2ff0), ineg.target);
+
+    const prfm: u32 = (0b11 << 30) | (0b011 << 27) | (4 << 5) | 0;
+    try testing.expectError(error.Unsupported, decode(prfm, 0x4000));
 }

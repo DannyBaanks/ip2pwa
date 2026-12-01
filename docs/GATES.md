@@ -1,52 +1,53 @@
-# Matriz de gates — 2026-11-30 (Phase II)
+# Matriz de gates — 2026-11-30 (Phase III)
 
-Rama `exp/abi-recovery`. Base del turno `1569a67`; HEAD al cerrar: ver
-`git log`.
+Rama `exp/abi-recovery`. Base `a67062e`.
 
 | Gate | Resultado | Evidencia |
 |---|---|---|
-| G01 baseline | **DEMONSTRATED** | HEADs registrados; `tools/gate.sh` y `tools/isywebkit_gate.sh` verdes antes y después de cada fase |
-| G02 fuentes | **DEMONSTRATED** | `docs/SOURCES-PROVENANCE.md` + `docs/sources/` (7 ficheros con SHA-256) |
-| G03 MetadataResponse | **DEMONSTRATED** | `ip2pwa abi01` → PASS (5 llamadas, x0/x1 separados) |
-| G04 identidad de tipos | **DEMONSTRATED** (nominal) | `tools/typeid_oracle.sh`: 98/98 identidad == demangler, 0 discrepancias; negativo 1 discrepancia; artefacto sin símbolos 98/98. `docs/G04-TYPEID-REPORT.md` |
-| G05 Mach-O | **DEMONSTRATED** | segmentos/rangos/overflow; toda referencia validada contra memoria mapeada |
-| G06 denominador | **DEMONSTRATED** | gramática define 1269 referencias; 1210 de kinds implementados; 59 no soportadas |
-| G07 externas | **DEMONSTRATED** niveles 1–3 · **NOT** 4–5 | 1112 indirectas = 1046 bind + 43 descriptor + 23 nombre, 0 sin clasificar; fixture de dos imágenes identifica `_fixture_callee`. `docs/G07-EXTERNAL-REFS-REPORT.md` |
-| G08 metadata | **DEMONSTRATED** para un tipo acotado | `ProviderSnapshot`: accessor real devuelve `0x520b0`, State 0; VWT en `-8`; negativo `--no-meta` trap. `docs/G08-METADATA-REPORT.md` |
-| G09 retorno múltiple | **DEMONSTRATED** (fixtures) | `tools/two_reg_gate.sh`: 24 casos O0/O2, native == interp == wasm en x0 **y** x1; negativo sin contrato falla. `docs/G09-MULTI-REG-REPORT.md` |
-| G10 nueva ejecución semántica | **NOT_DEMONSTRATED** | el accessor ejecutado valida metadata, pero su "resultado" es el propio objeto de metadata. No hay aún función del artefacto con oráculo externo independiente ejecutada de extremo a extremo |
-| G11 sin regresiones | **DEMONSTRATED** | corpus (5 rutas, O0+O2, control negativo) y artefacto real (6 vectores) verdes |
-| G12 repos preservados | **DEMONSTRATED** | iLoader Music no se abrió; ISyMusic `4ecb409` dirty=0; ISyWebKit `003c547` dirty=4 (ajenos) |
+| BASE-01 | **DEMONSTRATED** | HEADs reproducidos; los cuatro gates anteriores verdes antes y después. **Nota:** `ISyMusic` estaba en `4ecb409` y ahora está en `f374256` (commit de otro agente, `dirty=0`); no se tocó |
+| ISA-01 | **DEMONSTRATED** | `LDR (literal)` (0x581DFFE0 en `0x15a94`) en decoder/intérprete/WASM + 3 tests; `docs/ISA-01-REPORT.md` |
+| ACCESSOR-01 | **DEMONSTRATED** 4/5 ejecutados | `DiagnosticsView`, `ContainerState`, `ProviderSnapshot`, `TrackMetadata` devuelven `x0`/`x1=0`; `AppModel` (clase) bloqueado por layout de clase; `docs/ACCESSOR-01-REPORT.md` |
+| ORACLE-01 | **DEMONSTRATED** | oráculo Swift 6.4 Linux ejecutable: `Empty 0/1/1`, `OneField 8/8/8`, `TwoFields 9/16/8`, `TrackMetadataLikeness 105/112/8`; `corpus/009_swift_layout_oracle/` |
+| META-05 | **DEMONSTRATED** (falsificación) | demuestra que el layout de G08 era falso: `ProviderSnapshot` tiene 5 campos; `stride=0` imposible; `[-1]` no es una VWT; `docs/META-05-ORACLE-REPORT.md`. Validación positiva de un tipo con campos: **NOT_DEMONSTRATED** |
+| G07.4 | **NOT_DEMONSTRATED** | no se implementó resolución efectiva entre imágenes; sólo identificación (fase anterior) |
+| G07.5 | **NOT_DEMONSTRATED** | sin ejecución semántica externa |
+| G09+ | **DEMONSTRATED** parcial | el retorno de dos registros se preserva en rutas reales adicionales: los 4 accessors ejecutados devuelven `x0` y `x1=0` |
+| CLOSURE-02 | **NOT_DEMONSTRATED** | no se revalidó el catálogo de 994 ni se midió el bloqueo por capacidad |
+| G10 | **NOT_DEMONSTRATED** | ninguna función con contrato semántico y oráculo independiente |
+| REGRESSION-01 | parcial | 3 tests nuevos de la instrucción; los 4 defectos WASM siguen cubiertos sólo por `two_reg_gate.sh`, sin prueba individual |
+| SECURITY-01 | **DEMONSTRATED** (sin cambios) | modelo de memoria y fail-closed intactos; la tabla descriptor→metadata sólo responde a descriptores verificados |
+| G11 | **DEMONSTRATED** | corpus + artefacto real + two-reg + typeid verdes |
+| G12 | **DEMONSTRATED** | iLoader Music no se abrió; ISyMusic e ISyWebKit sin cambios propios |
 
-## Correcciones a resultados anteriores
+## Correcciones a la evidencia histórica
 
-1. **`descriptor.Name` es un nombre local sin mangling**, no un manglado
-   (CORR-02, issue swiftlang/swift#46511). La hipótesis "Name es manglado" sigue
-   falsificada; se retira la atribución a compilador/enlazador.
-2. **"1112/1112 resolubles"** medía sólo aritmética dentro de memoria mapeada.
-   La descomposición real es 1046 externas + 43 internas + 23 por nombre.
-3. **"2 llamadas a swift_getSingletonMetadata"** era un error de medición; son 5.
+1. **G08 (fase anterior)**: `size=0/stride=0` para `ProviderSnapshot` y
+   `TrackMetadata` eran **falsos**. META-05 los reclassifica a FAILED. El error
+   vino de asumir que `Mf` es el address point y que `[-1]` es la VWT, sin
+   contrastar con el fuente del tipo.
+2. **ACCESSOR-01**: la coincidencia `x0 == address point` es **circular**
+   (ambos salen de `Mf`); demuestra concordancia tabla/accessor, no validez del
+   objeto.
+3. **Baseline**: `ISyMusic` se movió de `4ecb409` a `f374256` por otro agente
+   durante el turno. No es una modificación de este trabajo.
 
 ## Riesgos residuales
 
-1. **`MetadataRequest` sólo en 0.** Los bits de no-bloqueo no se han observado;
-   no se implementan ni se adivinan.
-2. **Un solo tipo con metadata ejecutada**, y es un struct vacío. No generaliza.
-3. **size/stride sin oráculo de compilador** (TOOLCHAIN-01 bloqueado): se
-   contrastan contra la recuperación estática del mismo artefacto.
-4. **Accessors de `AppModel`/`DiagnosticsView`** no se traducen
-   (`UnsupportedInstruction`): la cobertura real es 1 de 5 sitios.
-5. **Dependencias externas identificadas, no resueltas**: SwiftUI (60 símbolos),
-   Foundation, Combine, Dispatch. No se simulan.
-6. **`--no-meta` es un interruptor de control**, no una configuración de
-   producto: retirarlo del código no debe cambiar el comportamiento por defecto.
+1. No se sabe qué es exactamente `Mf` para estos tipos (patrón, caché o address
+   point). Es el bloqueo central de META-05.
+2. `AppModel` es clase: su metadata no sigue el layout de struct.
+3. TOOLCHAIN-01 sigue parcialmente abierto: oráculo Linux sí, Mach-O Darwin no.
+4. G07.4/G07.5 sin empezar: la frontera de vinculación externa no está
+   demostrada.
+5. Los 4 defectos WASM de la fase anterior no tienen prueba individual.
 
 ## Próximo experimento falsable
 
-> En una función real del artefacto que consuma la metadata recién habilitada
-> (p. ej. un `body` de vista que lea un campo de `ProviderSnapshot`), el
-> resultado WASM coincide con un oráculo nativo independiente.
+> Para un tipo con campos (p. ej. `TrackMetadata`), el address point real y su
+> VWT están en la imagen, y `size/stride/align` leídos allí coinciden con el
+> oráculo (105/112/8).
 
-Falsación: si el accessor devuelve la metadata correcta pero la función que la
-consume diverge, la capacidad es sólo nominal. Requiere resolver antes los
-`UnsupportedInstruction` que bloquean `AppModel`/`DiagnosticsView`.
+Falsación: si no existe en la imagen ningún par `(105,112)` consecutivo ni
+ninguna VWT con 8 testigos cuya primera entrada sea un puntero a código, el
+modelo «metadata estática completa» es falso para estos tipos y hay que pasar a
+metadata instanciada por el runtime.

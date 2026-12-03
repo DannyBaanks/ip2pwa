@@ -2,7 +2,12 @@ name: ci
 
 on:
   push:
+    branches: [master]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -108,7 +113,7 @@ jobs:
         with:
           # evidence/build.json records the Node version, so it is part of the digest: pin the
           # version used for the documented build (docs/ipwa/REPRODUCE.md).
-          node-version: 22.22.3
+          node-version: 24.22.2
       - name: Unit tests (zip hostile cases, package, bridge, capabilities, audio facade, DSP, contract drift)
         run: node --test tools/ipwa/test/*.test.mjs
       - name: Inputs (pinned; the build verifies the IPA SHA-256 and the ISyMusic commit)

@@ -75,7 +75,7 @@ function injectSettingsEntry(status) {
   // Native DSP: the EQ and the orb only exist when the host really provides them.
   // The flags are what features.js exposes to ISyMusic; the event tells an already
   // rendered settings tab to re-evaluate. Nothing is enabled in a plain browser.
-  const nd = createNativeAudio({ bridge: rt.bridge, audio: rt.audio, resolved: rt.capabilities });
+  const nd = createNativeAudio({ bridge: rt.bridge, audio: rt.audio, resolved: rt.capabilities.list() });
   Object.defineProperty(window, 'IPWA_NATIVE_AUDIO', { value: nd, writable: false, configurable: false });
   window.__IPWA_NATIVE_DSP = nd.eqAvailable();
   window.__IPWA_NATIVE_SPECTRUM = nd.spectrumAvailable();

@@ -58,7 +58,12 @@ export function bandsFromSpectrum(snapshot, ranges = { bass: [30, 160], mid: [16
 }
 
 export function createNativeAudio({ bridge, audio, resolved, now = () => Date.now() }) {
-  const cap = (id) => resolved.find((r) => r.id === id) || null;
+  const cap = (id) => {
+    if (Array.isArray(resolved)) return resolved.find((r) => r.id === id) || null;
+    if (resolved && typeof resolved.get === 'function') return resolved.get(id) || null;
+    if (resolved && typeof resolved.list === 'function') return resolved.list().find((r) => r.id === id) || null;
+    return null;
+  };
   const eq = cap('audio.equalizer');
   const spectrum = cap('audio.spectrum');
   const ok = (c) => !!(c && c.available && NATIVE.has(c.strategy));

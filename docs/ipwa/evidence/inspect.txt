@@ -1,0 +1,19 @@
+ISyMusic — io.github.dannybaanks.isymusic.ipwa 2.0.0+ipwa.1  (ipwa 0.1.0)
+digest 8ebdc031bfec788b46dabb94defd0c4b56f4177489eb2b5dd2733009482a65ee
+file   2b4fd92b60c467cf68538bdb6b595f79f1410bd9a8a8b5c5869ec83eca4a003e
+entries 105, 7314146 bytes uncompressed; layout {"contracts":2,"evidence":2,"integrity.sha256":1,"manifest.json":1,"native":18,"provenance":10,"resources":1,"wasm":3,"web":67}
+entry  web/index.html
+wasm   isywebkit.should_relaunch_on_foreground SEMANTICALLY_VERIFIED  product wasm/isywebkit.should_relaunch_on_foreground.wasm
+wasm   isywebkit.ip2pwa_probe             SEMANTICALLY_VERIFIED  probe wasm/isywebkit.ip2pwa_probe.wasm
+wasm   isywebkit.ip2pwa_fold              SEMANTICALLY_VERIFIED  probe wasm/isywebkit.ip2pwa_fold.wasm
+wasm   isymusic.legacy_ip2pwa_probe       FAILED                 negative-control web/ipa/program.wasm
+cap    audio.playback v1              required → swift-adapted > web
+cap    audio.equalizer v1             optional → swift-adapted > web > unavailable
+cap    audio.spectrum v1              optional → swift-adapted > web > unavailable
+cap    audio.session.background v1    optional → swift-original > fallback > unavailable
+cap    files.import v1                required → swift-adapted > web
+cap    lifecycle.foreground v1        optional → wasm > web > unavailable
+native source-only EXECUTED (DEMONSTRATED)
+source git https://github.com/DannyBaanks/ISyMusic f374256600b9e5e8c9a544c50147de5bf6c4b42e
+source git https://github.com/DannyBaanks/ISyWebKit 9c3bfa8fbd1dae5eef0e92b4dfb52fdfb273d4d5
+source ipa ISyWebKit-0.1.0-unsigned.ipa 21d1d8a9d9960855f2ac47d580fb503612eceeda470c882e412dba7e289d6b31

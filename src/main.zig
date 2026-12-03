@@ -1934,4 +1934,8 @@ test {
     _ = @import("extract.zig");
     _ = @import("typeref.zig");
     _ = @import("typeid.zig");
+    _ = @import("contracts.zig");
+    _ = @import("swiftdep.zig");
+    _ = @import("swiftmeta.zig");
+    _ = @import("isa_cases.zig");
 }

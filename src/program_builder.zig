@@ -404,17 +404,18 @@ pub fn build(
         defer calls.deinit(alloc);
 
         const body = try decodeCfg(alloc, loc.code, slid(guest_addr, orig_base, new_base), slid(window_guest, orig_base, new_base), &calls);
+        // `body` se usa más abajo (addAddressTaken): se libera al final de la
+        // iteración. Antes se liberaba justo tras copiarlo y addAddressTaken
+        // leía memoria liberada (C9): en Debug el patrón 0xAA borraba los
+        // ADR/ADRP y nunca se encontraban funciones con la dirección tomada.
+        defer alloc.free(body);
         const blen = body.len;
-        if (blen == 0) {
-            alloc.free(body);
-            return Error.EmptyFunction;
-        }
+        if (blen == 0) return Error.EmptyFunction;
 
         if (binds) |b| resolveIndirectCalls(body, b, meta, mem);
 
         const start = insns.items.len;
         try insns.appendSlice(alloc, body);
-        alloc.free(body);
         try funcs.append(alloc, .{
             .name = names.get(guest_addr) orelse "",
             .addr = slid(guest_addr, orig_base, new_base),

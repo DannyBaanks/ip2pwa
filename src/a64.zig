@@ -31,7 +31,7 @@ pub const Op = enum {
     lsl_imm,
     lsr_imm,
     asr_imm,
-    ror_imm,
+    extr, // EXTR Rd, Rn, Rm, #lsb  (ROR imm cuando Rn == Rm)
     adr,
     adrp,
     movz,
@@ -92,6 +92,9 @@ pub const Insn = struct {
     lit: bool = false,
     opt: u8 = 3,
     ldopc: u2 = 0, // 0 store, 1 zero-extend load, 2 sign->64, 3 sign->32
+    /// Lógicas con registro desplazado y N=1 (BIC/ORN/EON/BICS): el segundo
+    /// operando se invierte después del desplazamiento.
+    invert: bool = false,
 
     pub fn isTerminator(self: Insn) bool {
         return switch (self.op) {
@@ -163,6 +166,20 @@ fn decodeBitMasks(sf: u1, n_bit: u1, imms: u6, immr: u6) ?u64 {
     while (k < 64) : (k += esize) out |= welem << @intCast(k);
     if (sf == 0) out &= 0xFFFF_FFFF;
     return out;
+}
+
+const LdSt = enum { store, load, prfm };
+
+/// Clase de acceso de LDR/STR entero según size:opc (C6/C8). PRFM sólo existe
+/// en las formas con offset (`allow_prfm`); el resto de combinaciones no
+/// asignadas fallan alto.
+fn ldstClass(size_bits: u3, opc: u2, allow_prfm: bool) DecodeError!LdSt {
+    return switch (opc) {
+        0 => .store,
+        1 => .load,
+        2 => if (size_bits == 3) (if (allow_prfm) .prfm else error.Unsupported) else .load,
+        3 => if (size_bits >= 2) error.Unsupported else .load,
+    };
 }
 
 /// Decode one instruction word.
@@ -282,11 +299,14 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.imm = @intCast((w >> 10) & 0x3F); // shift amount
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
+        if (i.shift == 3) return error.Unsupported; // ROR reservado en ADD/SUB
+        if (sf == 0 and i.imm >= 32) return error.Unsupported;
         return i;
     }
 
-    // ---- ADD/SUB extended register (bit21 = 1, Rm with extend/imm3)
-    if (mask(w, 0x1F200000, 0x0B200000)) {
+    // ---- ADD/SUB extended register (bit21 = 1, opt(23:22) = 00)
+    //   Rn y Rd (si no fija flags) son SP cuando valen 31 (C2).
+    if (mask(w, 0x1FE00000, 0x0B200000)) {
         const is_sub = bit(w, 30) == 1;
         const set_flags = bit(w, 29) == 1;
         i.op = if (is_sub)
@@ -295,8 +315,9 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
             (if (set_flags) Op.adds_reg else Op.add_reg);
         i.size = if (sf == 1) 8 else 4;
         i.reg_off = true; // operand is extend(Rm) << imm3
-        i.opt = @intCast((w >> 13) & 7);
+        i.opt = @intCast((w >> 13) & 7); // ARM: 0 uxtb .. 3 uxtx, 4 sxtb .. 7 sxtx
         i.imm = @intCast((w >> 10) & 7);
+        if (i.imm > 4) return error.Unsupported;
         i.rm = @intCast((w >> 16) & 0x1F);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
@@ -333,12 +354,14 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
             3 => Op.ands_reg,
             else => unreachable,
         };
+        i.invert = bit(w, 21) == 1; // BIC/ORN/EON/BICS (C3)
         i.size = if (sf == 1) 8 else 4;
         i.shift = @intCast((w >> 22) & 3);
         i.rm = @intCast((w >> 16) & 0x1F);
         i.imm = @intCast((w >> 10) & 0x3F);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
+        if (sf == 0 and i.imm >= 32) return error.Unsupported;
         return i;
     }
 
@@ -360,9 +383,11 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     }
 
     // ---- LDAR / STLR (acquire load / release store): plain access here
+    // Tamaño = 1 << size(31:30): B/H/W/X (C5).
     if ((w & 0x3FFFFC00) == 0x08DFFC00) {
         i.op = .ldr;
-        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.ldopc = 1;
+        i.size = @as(u8, 1) << @intCast(w >> 30);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
         i.imm = 0;
@@ -370,7 +395,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     }
     if ((w & 0x3FFFFC00) == 0x089FFC00) {
         i.op = .str;
-        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.size = @as(u8, 1) << @intCast(w >> 30);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
         i.imm = 0;
@@ -380,7 +405,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     // ---- LDXR / LDAXR (load exclusive, acquire variants share semantics here)
     if ((w & 0x3FDF7C00) == 0x085F7C00) {
         i.op = .ldxr;
-        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.size = @as(u8, 1) << @intCast(w >> 30);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
         return i;
@@ -389,7 +414,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     // ---- STXR / STLXR (store exclusive; reports success because one thread)
     if ((w & 0x3FC07C00) == 0x08007C00) {
         i.op = .stxr;
-        i.size = if (bit(w, 31) == 1) 8 else 4;
+        i.size = @as(u8, 1) << @intCast(w >> 30);
         i.ra = @intCast((w >> 16) & 0x1F); // status output
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F); // value
@@ -416,12 +441,19 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         return i;
     }
 
-    // ---- LDR/STR (register offset, scaled)
-    if (mask(w, 0x3B200C00, 0x38200800)) {
+    // ---- LDR/STR (register offset, scaled). V=0: las variantes SIMD/FP
+    // (bit 26) no se modelan y caen a Unsupported (C6).
+    if (mask(w, 0x3F200C00, 0x38200800)) {
         const size_bits: u3 = @intCast((w >> 30) & 3);
         const opc: u2 = @intCast((w >> 22) & 3);
         const opt: u32 = (w >> 13) & 7;
         const s_bit: u1 = @intCast(bit(w, 12));
+        if (opt & 2 == 0) return error.Unsupported; // sólo uxtw/lsl/sxtw/sxtx
+        const cls = try ldstClass(size_bits, opc, true);
+        if (cls == .prfm) {
+            i.op = .nop; // hint sin efecto arquitectónico (C8)
+            return i;
+        }
         i.size = @as(u8, 1) << size_bits;
         i.rd = @intCast(w & 0x1F);
         i.rn = @intCast((w >> 5) & 0x1F);
@@ -430,7 +462,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         i.reg_off = true;
         i.imm = if (s_bit == 1) @intCast(size_bits) else 0;
         i.ldopc = opc;
-        if (opc == 0) i.op = .str else i.op = .ldr;
+        i.op = if (cls == .store) .str else .ldr;
         return i;
     }
 
@@ -471,9 +503,11 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         return i;
     }
 
-    // ---- EXTR  (ROR immediate)
+    // ---- EXTR: Rd = (Rn:Rm) >> lsb; es ROR sólo si Rn == Rm (C7)
     if (mask(w, 0x1F800000, 0x13800000)) {
-        i.op = .ror_imm;
+        if (bit(w, 22) != sf or bit(w, 21) != 0) return error.Unsupported;
+        if (sf == 0 and bit(w, 15) == 1) return error.Unsupported;
+        i.op = .extr;
         i.size = if (sf == 1) 8 else 4;
         i.rm = @intCast((w >> 16) & 0x1F);
         i.imm = @intCast((w >> 10) & 0x3F);
@@ -488,6 +522,8 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         const immr: u6 = @intCast((w >> 16) & 0x3F);
         const imms: u6 = @intCast((w >> 10) & 0x3F);
         const bits: u6 = if (sf == 1) 63 else 31;
+        if (bit(w, 22) != sf) return error.Unsupported; // N debe valer sf
+        if (sf == 0 and (immr > 31 or imms > 31)) return error.Unsupported;
         i.size = if (sf == 1) 8 else 4;
         i.rn = @intCast((w >> 5) & 0x1F);
         i.rd = @intCast(w & 0x1F);
@@ -499,11 +535,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
                     i.shift = @intCast(imms - immr + 1); // width
                     return i;
                 }
-                if (immr == 0 and imms == bits) {
-                    i.op = .uxtw; // UXTB/H/W family collapsed to width
-                    return i;
-                }
-                if (imms == bits and immr != 0) {
+                if (imms == bits) { // LSR (immr == 0: copia del registro)
                     i.op = .lsr_imm;
                     i.imm = @intCast(immr);
                     return i;
@@ -523,7 +555,7 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
                     i.shift = @intCast(imms - immr + 1); // width
                     return i;
                 }
-                if (imms == bits and immr != 0) {
+                if (imms == bits) {
                     i.op = .asr_imm;
                     i.imm = @intCast(immr);
                     return i;
@@ -596,16 +628,21 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
     // ---- LDR/STR single: unscaled (LDUR/STUR), pre-index, post-index
     if ((w & 0x3B200000) == 0x38000000 and bit(w, 26) == 0) {
         const mode: u2 = @intCast((w >> 10) & 3);
-        if (mode == 2) return error.Unsupported; // register offset, handled above
+        if (mode == 2) return error.Unsupported; // LDTR/STTR (no privilegiado)
         const size_bits: u3 = @intCast((w >> 30) & 3);
         const opc: u2 = @intCast((w >> 22) & 3);
+        const cls = try ldstClass(size_bits, opc, mode == 0);
+        if (cls == .prfm) {
+            i.op = .nop; // PRFUM (C8)
+            return i;
+        }
         i.size = @as(u8, 1) << size_bits;
         i.rd = @intCast(w & 0x1F);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.imm = signExtend((w >> 12) & 0x1FF, 9);
         i.cond = mode; // 0 unscaled, 1 post, 3 pre
         i.ldopc = opc;
-        if (opc == 0) i.op = .str else i.op = .ldr;
+        i.op = if (cls == .store) .str else .ldr;
         return i;
     }
 
@@ -616,11 +653,16 @@ pub fn decode(w: u32, addr: u64) DecodeError!Insn {
         const size_bits: u3 = @intCast((w >> 30) & 3);
         const opc: u2 = @intCast((w >> 22) & 3);
         const scaled: u1 = @intCast(bit(w, 24));
+        const cls = try ldstClass(size_bits, opc, true);
+        if (cls == .prfm) {
+            i.op = .nop; // PRFM (C8)
+            return i;
+        }
         i.size = @as(u8, 1) << size_bits;
         i.rd = @intCast(w & 0x1F);
         i.rn = @intCast((w >> 5) & 0x1F);
         i.ldopc = opc;
-        if (opc == 0) i.op = .str else i.op = .ldr;
+        i.op = if (cls == .store) .str else .ldr;
         if (scaled == 1) {
             i.imm = @intCast(((w >> 10) & 0xFFF) << size_bits);
         } else {
@@ -820,6 +862,16 @@ fn loadN(m: *Machine, addr: u64, comptime n: usize) RunError![n]u8 {
     return out;
 }
 
+/// Carga de 1/2/4/8 bytes con extensión a cero.
+fn loadZx(m: *Machine, addr: u64, size: u8) RunError!u64 {
+    return switch (size) {
+        8 => std.mem.readInt(u64, &(try loadN(m, addr, 8)), .little),
+        4 => std.mem.readInt(u32, &(try loadN(m, addr, 4)), .little),
+        2 => std.mem.readInt(u16, &(try loadN(m, addr, 2)), .little),
+        else => (try loadN(m, addr, 1))[0],
+    };
+}
+
 fn storeN(m: *Machine, addr: u64, bytes: []const u8) RunError!void {
     const a: usize = @intCast(addr);
     if (a + bytes.len > m.mem.len) return error.OutOfBounds;
@@ -868,8 +920,9 @@ fn setAddFlags(m: *Machine, a: u64, b: u64, res: u64, size: u8) void {
     m.flags.z = trunc == 0;
     const ua: u64 = if (size == 8) a else a & 0xFFFFFFFF;
     const ub: u64 = if (size == 8) b else b & 0xFFFFFFFF;
-    const maxv: u64 = if (size == 8) std.math.maxInt(u64) else 0xFFFFFFFF;
-    m.flags.c = ua +% ub > maxv;
+    // Carry = desbordamiento sin signo del ancho de la operación. Antes se
+    // comparaba la suma ya envuelta con maxInt(u64): nunca era cierto en 64 bits.
+    m.flags.c = if (size == 8) @addWithOverflow(ua, ub)[1] == 1 else ua + ub > 0xFFFFFFFF;
     const sum = (~(ua ^ ub)) & (ua ^ trunc);
     m.flags.v = (sum & sign_mask) != 0;
 }
@@ -936,11 +989,13 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 }
             },
             .add_reg, .adds_reg, .sub_reg, .subs_reg, .and_reg, .orr_reg, .eor_reg, .ands_reg => {
-                const a = readReg(&m, rn, insn.size);
-                const b = if (insn.reg_off)
+                // Forma extendida: Rn es SP si vale 31; forma desplazada: XZR (C2).
+                const a = if (insn.reg_off) readRegSp(&m, rn, insn.size) else readReg(&m, rn, insn.size);
+                const b0 = if (insn.reg_off)
                     extendedOperand(&m, insn)
                 else
                     shifter(readReg(&m, insn.rm, insn.size), insn.shift, @intCast(insn.imm), insn.size);
+                const b = if (insn.invert) ~b0 else b0;
                 const res: u64 = switch (insn.op) {
                     .add_reg, .adds_reg => a +% b,
                     .sub_reg, .subs_reg => a -% b,
@@ -964,7 +1019,11 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                         setSubFlags(&m, a, b, res, insn.size);
                     }
                 }
-                if (rd != 31) writeReg(&m, rd, res, insn.size);
+                if (rd != 31) {
+                    writeReg(&m, rd, res, insn.size);
+                } else if (insn.reg_off and !is_flags) {
+                    m.sp = if (insn.size == 8) res else res & 0xFFFFFFFF;
+                }
             },
             .and_i, .orr_i, .eor_i, .ands_i => {
                 const a = readReg(&m, rn, insn.size);
@@ -982,7 +1041,12 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                     m.flags.c = false;
                     m.flags.v = false;
                 }
-                if (rd != 31) writeReg(&m, rd, res, insn.size);
+                if (rd != 31) {
+                    writeReg(&m, rd, res, insn.size);
+                } else if (insn.op != .ands_i) {
+                    // AND/ORR/EOR inmediato escriben SP con Rd = 31.
+                    m.sp = if (insn.size == 8) res else res & 0xFFFFFFFF;
+                }
             },
             .ubfx, .sbfx => {
                 const v = readReg(&m, rn, insn.size);
@@ -1006,9 +1070,13 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
                 };
                 writeReg(&m, rd, shifter(v, kind, @intCast(insn.imm), insn.size), insn.size);
             },
-            .ror_imm => {
-                const v = readReg(&m, rn, insn.size);
-                writeReg(&m, rd, shifter(v, 3, @intCast(insn.imm), insn.size), insn.size);
+            .extr => {
+                const hi = readReg(&m, rn, insn.size);
+                const lo = readReg(&m, insn.rm, insn.size);
+                const lsb: u32 = @intCast(insn.imm);
+                const width: u32 = @as(u32, insn.size) * 8;
+                const r: u64 = if (lsb == 0) lo else (lo >> @intCast(lsb)) | (hi << @intCast(width - lsb));
+                writeReg(&m, rd, r, insn.size);
             },
             .sxtw => {
                 const v: u32 = @truncate(readReg(&m, rn, 8));
@@ -1085,15 +1153,7 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
             },
             .ldxr => {
                 const addr = readRegSp(&m, rn, 8);
-                var v: u64 = 0;
-                if (insn.size == 8) {
-                    const raw = try loadN(&m, addr, 8);
-                    v = std.mem.readInt(u64, &raw, .little);
-                } else {
-                    const raw = try loadN(&m, addr, 4);
-                    v = std.mem.readInt(u32, &raw, .little);
-                }
-                writeReg(&m, rd, v, 8);
+                writeReg(&m, rd, try loadZx(&m, addr, insn.size), 8);
             },
             .stxr => {
                 const addr = readRegSp(&m, rn, 8);
@@ -1145,21 +1205,7 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
             },
             .ldr => {
                 const addr = memAddr(&m, insn);
-                const v = blk: {
-                    if (insn.size == 8) {
-                        const raw = try loadN(&m, addr, 8);
-                        break :blk std.mem.readInt(u64, &raw, .little);
-                    } else if (insn.size == 4) {
-                        const raw = try loadN(&m, addr, 4);
-                        break :blk std.mem.readInt(u32, &raw, .little);
-                    } else if (insn.size == 2) {
-                        const raw = try loadN(&m, addr, 2);
-                        break :blk std.mem.readInt(u16, &raw, .little);
-                    } else {
-                        const raw = try loadN(&m, addr, 1);
-                        break :blk raw[0];
-                    }
-                };
+                const v = try loadZx(&m, addr, insn.size);
                 var out = v;
                 if (insn.ldopc == 2) {
                     const bits: u32 = insn.size * 8;
@@ -1292,17 +1338,21 @@ pub fn run(program: *const Program, mem: []u8, args: []const u64, stack_top: u64
 
 fn extendedOperand(m: *Machine, insn: Insn) u64 {
     const v = readReg(m, insn.rm, 8);
-    const e: u64 = switch (insn.opt) {
+    const sh: u6 = @intCast(insn.imm);
+    return extendValue(v, insn.opt) << sh;
+}
+
+/// ARM `ExtendReg`: option 0..3 = UXTB/UXTH/UXTW/UXTX, 4..7 = SXTB/SXTH/SXTW/SXTX (C1).
+pub fn extendValue(v: u64, opt: u8) u64 {
+    return switch (opt) {
         0 => v & 0xFF,
         1 => v & 0xFFFF,
         2 => v & 0xFFFF_FFFF,
-        3 => @bitCast(@as(i64, @as(i8, @bitCast(@as(u8, @truncate(v)))))),
-        4 => @bitCast(@as(i64, @as(i16, @bitCast(@as(u16, @truncate(v)))))),
-        5 => @bitCast(@as(i64, @as(i32, @bitCast(@as(u32, @truncate(v)))))),
-        else => v, // UXTX / SXTX
+        4 => @bitCast(@as(i64, @as(i8, @bitCast(@as(u8, @truncate(v)))))),
+        5 => @bitCast(@as(i64, @as(i16, @bitCast(@as(u16, @truncate(v)))))),
+        6 => @bitCast(@as(i64, @as(i32, @bitCast(@as(u32, @truncate(v)))))),
+        else => v, // 3 UXTX/LSL, 7 SXTX
     };
-    const sh: u6 = @intCast(insn.imm);
-    return e << sh;
 }
 
 /// Address used by a single load/store, honouring pre/post-index.
@@ -1326,8 +1376,8 @@ fn memWriteback(m: *Machine, insn: Insn) void {
 
 fn effectiveOffset(m: *Machine, insn: Insn) u64 {
     if (!insn.reg_off) return @as(u64, @bitCast(insn.imm));
-    var idx = readReg(m, insn.rm, 8);
-    if (insn.opt == 2) idx &= 0xFFFFFFFF; // UXTW
+    // opt: 2 UXTW, 3 LSL, 6 SXTW, 7 SXTX (C4)
+    const idx = extendValue(readReg(m, insn.rm, 8), insn.opt);
     const sh: u6 = @intCast(insn.imm);
     return idx << sh;
 }

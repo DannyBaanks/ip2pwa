@@ -2,3 +2,15 @@
 zig-out/
 evidence/*/_x/
 corpus/*/build/
+native/ios/App/Resources/
+native/ios/App/*.xcodeproj/
+native/ios/App/Info.plist
+native/ios/.build/
+native/ios/.swiftpm/
+# xtool/SwiftPM artefacts of the Linux device packaging (tools/ipwa/linux-host)
+tools/ipwa/linux-host/.build/
+tools/ipwa/linux-host/.swiftpm/
+tools/ipwa/linux-host/xtool/
+tools/ipwa/linux-host/dist/
+tools/ipwa/linux-host/.bsp/
+tools/ipwa/linux-host/.extract.txt

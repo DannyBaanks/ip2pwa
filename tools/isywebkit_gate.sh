@@ -12,7 +12,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOL="$ROOT/zig-out/bin/ip2pwa"
 ISYWEBKIT="${ISYWEBKIT:-$HOME/Development/ISyCo Git/ISyWebKit}"
-IPA="$ISYWEBKIT/.build/ISyWebKit-unsigned.ipa"
+IPA="${IPA:-$ISYWEBKIT/.build/ISyWebKit-unsigned.ipa}"
 SRC="$ISYWEBKIT/Core/ip2pwa_probe.swift"
 C="$ROOT/corpus/003_isywebkit_probe"
 OUT="${IP2PWA_OUT:-/tmp/opencode/ip2pwa-gate}/isywebkit"
@@ -27,7 +27,7 @@ fail() { echo "GATE FAIL: $*" >&2; exit 1; }
 mkdir -p "$C/build" "$OUT"
 
 echo "== artefacto =="
-sha=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
+if command -v sha256sum >/dev/null; then sha=$(sha256sum "$IPA" | cut -d' ' -f1); else sha=$(shasum -a 256 "$IPA" | cut -d' ' -f1); fi
 echo "  $IPA"
 echo "  sha256 $sha"
 
@@ -43,7 +43,12 @@ echo "== traduccion del binario de la app =="
 printf '\n%-24s %13s %13s %13s\n' "input" "native-swift" "interp" "wasm"
 printf '%s\n' "------------------------------------------------------------"
 rc=0
-VECTORS=("7 11 13" "0 0 0" "-5 3 7" "1 1 1" "123456789 987654321 -42" "4294967296 65535 3")
+# Los dos últimos llegan a `acc < 0` (el `cneg` del binario). Ninguno de los
+# seis primeros pasa por esa rama, y por eso el bug de csneg en wasm (N6 en
+# docs/AUDIT-2026-12-01.md) no se vio aquí: con "0 1 -3" el wasm anterior daba
+# 78625 en vez de 860740.
+VECTORS=("7 11 13" "0 0 0" "-5 3 7" "1 1 1" "123456789 987654321 -42" "4294967296 65535 3"
+         "0 1 -3" "-3447570584521229372 -2436469898645588932 976888125603")
 for v in "${VECTORS[@]}"; do
   set -- $v
   n=$("$C/build/ref" "$1" "$2" "$3") || fail "native $v"

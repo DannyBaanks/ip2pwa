@@ -202,6 +202,15 @@ const Emitter = struct {
             try self.storeSlot(rd);
         }
     }
+    /// SP <- T0 (ajustado a 32 bits si la operación es W).
+    fn emitSetSp(self: *Emitter, size: u8) !void {
+        try self.get(T0);
+        if (size == 4) {
+            try self.byte(op_i32_wrap_i64);
+            try self.byte(op_i64_extend_i32_u);
+        }
+        try self.storeSlot(31);
+    }
     fn finish(self: *Emitter, rd: u8) !void {
         if (rd == 31) try self.byte(op_drop) else try self.storeSlot(rd);
     }
@@ -461,21 +470,21 @@ const Emitter = struct {
                 try self.byte(op_i32_wrap_i64);
                 try self.byte(op_i64_extend_i32_u);
             },
-            3 => {
+            4 => {
                 try self.byte(op_i32_wrap_i64);
                 try self.byte(op_i32_extend8_s);
                 try self.byte(op_i64_extend_i32_s);
             },
-            4 => {
+            5 => {
                 try self.byte(op_i32_wrap_i64);
                 try self.byte(op_i32_extend16_s);
                 try self.byte(op_i64_extend_i32_s);
             },
-            5 => {
+            6 => {
                 try self.byte(op_i32_wrap_i64);
                 try self.byte(op_i64_extend_i32_s);
             },
-            else => {},
+            else => {}, // 3 UXTX, 7 SXTX
         }
         if (insn.imm != 0) {
             try self.i64c(insn.imm);
@@ -502,9 +511,9 @@ const Emitter = struct {
         }
         try self.getRegSp(insn.rn);
         try self.getReg(insn.rm);
-        if (insn.opt == 2) {
+        if (insn.opt == 2 or insn.opt == 6) { // UXTW / SXTW (C4)
             try self.byte(op_i32_wrap_i64);
-            try self.byte(op_i64_extend_i32_u);
+            try self.byte(if (insn.opt == 6) op_i64_extend_i32_s else op_i64_extend_i32_u);
         }
         if (insn.imm != 0) {
             try self.i64c(insn.imm);
@@ -636,34 +645,66 @@ const Emitter = struct {
         };
         _ = addr_ok;
         if (insn.op == .ldxr) {
-            if (insn.size == 8) {
-                try self.byte(op_i64_load);
-                try self.uleb(3);
-                try self.uleb(0);
-            } else {
-                try self.byte(op_i32_load);
-                try self.uleb(2);
-                try self.uleb(0);
-                try self.byte(op_i64_extend_i32_u);
-            }
+            try self.emitLoadZx(insn.size);
             try self.finish(insn.rd);
             return;
         }
         // store exclusive: address is already on the stack, value next
         try self.getReg(insn.rd);
-        if (insn.size == 8) {
-            try self.byte(op_i64_store);
-            try self.uleb(3);
-            try self.uleb(0);
-        } else {
-            try self.byte(op_i32_wrap_i64);
-            try self.byte(op_i32_store);
-            try self.uleb(2);
-            try self.uleb(0);
-        }
+        try self.emitStoreSized(insn.size);
         // status = 0 (success)
         try self.i64c(0);
         if (insn.ra == 31) try self.byte(op_drop) else try self.storeSlot(insn.ra);
+    }
+
+    /// [addr:i32] -> [v:i64], carga de 1/2/4/8 bytes con extensión a cero.
+    fn emitLoadZx(self: *Emitter, size: u8) !void {
+        switch (size) {
+            8 => {
+                try self.byte(op_i64_load);
+                try self.uleb(3);
+            },
+            4 => {
+                try self.byte(op_i32_load);
+                try self.uleb(2);
+            },
+            2 => {
+                try self.byte(op_i32_load16_u);
+                try self.uleb(1);
+            },
+            else => {
+                try self.byte(op_i32_load8_u);
+                try self.uleb(0);
+            },
+        }
+        try self.uleb(0);
+        if (size != 8) try self.byte(op_i64_extend_i32_u);
+    }
+
+    /// [addr:i32, v:i64] -> [], almacena los `size` bytes bajos.
+    fn emitStoreSized(self: *Emitter, size: u8) !void {
+        if (size == 8) {
+            try self.byte(op_i64_store);
+            try self.uleb(3);
+            try self.uleb(0);
+            return;
+        }
+        try self.byte(op_i32_wrap_i64);
+        switch (size) {
+            4 => {
+                try self.byte(op_i32_store);
+                try self.uleb(2);
+            },
+            2 => {
+                try self.byte(op_i32_store16);
+                try self.uleb(1);
+            },
+            else => {
+                try self.byte(op_i32_store8);
+                try self.uleb(0);
+            },
+        }
+        try self.uleb(0);
     }
 
     fn emitPair(self: *Emitter, insn: a64.Insn) !void {
@@ -801,8 +842,10 @@ const Emitter = struct {
         try self.set(T0);
     }
 
-    /// (a*b) >> 64, signed. mulhu(|a|,|b|) then correct: hi -= (neg_a?|b|:0),
-    /// hi -= (neg_b?|a|:0), negate when exactly one operand was negative.
+    /// (a*b) >> 64 con signo, a partir del producto sin signo de los operandos
+    /// crudos: smulh = umulh(a,b) - (a<0 ? b : 0) - (b<0 ? a : 0)  (mod 2^64).
+    /// La versión anterior aplicaba esta corrección sobre |a|,|b|, lo que daba
+    /// p. ej. smulh(-3, 5) = 0x...fffb en vez de -1.
     fn emitSmulh(self: *Emitter, insn: a64.Insn) !void {
         try self.getReg(insn.rn);
         try self.set(T1);
@@ -810,54 +853,24 @@ const Emitter = struct {
         try self.set(T2);
         // T5 = mask(a<0), T6 = mask(b<0)
         try self.get(T1);
-        try self.i64c(0);
-        try self.byte(op_i64_lt_s);
-        try self.byte(op_i64_extend_i32_s);
+        try self.i64c(63);
+        try self.byte(op_i64_shr_s);
         try self.set(T5);
         try self.get(T2);
-        try self.i64c(0);
-        try self.byte(op_i64_lt_s);
-        try self.byte(op_i64_extend_i32_s);
+        try self.i64c(63);
+        try self.byte(op_i64_shr_s);
         try self.set(T6);
-        // |a| = (a ^ m) - m
-        try self.get(T1);
-        try self.get(T5);
-        try self.byte(op_i64_xor);
-        try self.get(T5);
-        try self.byte(op_i64_sub);
-        try self.set(T1);
-        try self.get(T2);
-        try self.get(T6);
-        try self.byte(op_i64_xor);
-        try self.get(T6);
-        try self.byte(op_i64_sub);
-        try self.set(T2);
 
-        try self.emitMulhuCore();
+        try self.emitMulhuCore(); // T0 = umulh(T1, T2); T1/T2 intactos
 
-        // hi -= mask_a & |b|
         try self.get(T0);
         try self.get(T5);
         try self.get(T2);
         try self.byte(op_i64_and);
         try self.byte(op_i64_sub);
-        try self.set(T0);
-        // hi -= mask_b & |a|
-        try self.get(T0);
         try self.get(T6);
         try self.get(T1);
         try self.byte(op_i64_and);
-        try self.byte(op_i64_sub);
-        try self.set(T0);
-        // negate when signs differ: (hi ^ m) - m with m = mask_a ^ mask_b
-        try self.get(T0);
-        try self.get(T5);
-        try self.get(T6);
-        try self.byte(op_i64_xor);
-        try self.byte(op_i64_xor);
-        try self.get(T5);
-        try self.get(T6);
-        try self.byte(op_i64_xor);
         try self.byte(op_i64_sub);
         try self.finish(insn.rd);
     }
@@ -872,22 +885,42 @@ const Emitter = struct {
         try self.finish(insn.rd);
     }
 
+    /// UDIV/SDIV con la semántica ARM: divisor 0 da 0 y INT_MIN / -1 da
+    /// INT_MIN. En wasm ambas cosas atrapan, así que se separan con `if`.
+    /// Todos los brazos producen i64 (antes el caso de 32 bits declaraba un
+    /// bloque i32 con valores i64: módulo inválido).
     fn emitDiv(self: *Emitter, insn: a64.Insn) !void {
+        const w32 = insn.size == 4;
         try self.getRegSized(insn.rn, insn.size);
         try self.set(T1);
         try self.getRegSized(insn.rm, insn.size);
         try self.set(T2);
+        // if (b == 0) 0
         try self.get(T2);
-        if (insn.size == 8) try self.byte(op_i64_eqz) else {
-            try self.byte(op_i32_wrap_i64);
-            try self.byte(op_i32_eqz);
-        }
+        try self.byte(op_i64_eqz);
         try self.byte(op_if);
-        if (insn.size == 8) try self.byte(0x7E) else try self.byte(0x7F);
+        try self.byte(0x7E);
         self.depth += 1;
         try self.i64c(0);
         try self.byte(op_else);
-        if (insn.size == 8) {
+        if (insn.op == .sdiv) {
+            // else if (b == -1) -a   (envuelve: -INT_MIN == INT_MIN)
+            try self.get(T2);
+            try self.i64c(if (w32) 0xFFFFFFFF else -1);
+            try self.byte(op_i64_eq);
+            try self.byte(op_if);
+            try self.byte(0x7E);
+            self.depth += 1;
+            try self.i64c(0);
+            try self.get(T1);
+            try self.byte(op_i64_sub);
+            if (w32) {
+                try self.byte(op_i32_wrap_i64);
+                try self.byte(op_i64_extend_i32_u);
+            }
+            try self.byte(op_else);
+        }
+        if (!w32) {
             try self.get(T1);
             try self.get(T2);
             try self.byte(if (insn.op == .udiv) op_i64_div_u else op_i64_div_s);
@@ -896,12 +929,16 @@ const Emitter = struct {
             try self.byte(op_i32_wrap_i64);
             try self.get(T2);
             try self.byte(op_i32_wrap_i64);
-            try self.byte(if (insn.op == .udiv) 0x6E else 0x6D);
+            try self.byte(if (insn.op == .udiv) 0x6E else 0x6D); // i32.div_u / div_s
             try self.byte(op_i64_extend_i32_u);
+        }
+        if (insn.op == .sdiv) {
+            try self.byte(op_end);
+            self.depth -= 1;
         }
         try self.byte(op_end);
         self.depth -= 1;
-        try self.setReg(insn.rd, 8);
+        try self.setReg(insn.rd, insn.size);
     }
 
     fn emitInsn(self: *Emitter, insn: a64.Insn) !void {
@@ -959,12 +996,25 @@ const Emitter = struct {
                 }
                 try self.setReg(insn.rd, insn.size);
             },
-            .lsl_imm, .lsr_imm, .asr_imm, .ror_imm => {
+            .extr => {
+                // Rd = (Rn:Rm) >> lsb  (C7). Con lsb = 0 el resultado es Rm.
+                const width: i64 = @as(i64, insn.size) * 8;
+                try self.getRegSized(insn.rm, insn.size);
+                if (insn.imm != 0) {
+                    try self.i64c(insn.imm);
+                    try self.byte(op_i64_shr_u);
+                    try self.getRegSized(insn.rn, insn.size);
+                    try self.i64c(width - insn.imm);
+                    try self.byte(op_i64_shl);
+                    try self.byte(op_i64_or);
+                }
+                try self.setReg(insn.rd, insn.size);
+            },
+            .lsl_imm, .lsr_imm, .asr_imm => {
                 const kind: u8 = switch (insn.op) {
                     .lsl_imm => 0,
                     .lsr_imm => 1,
-                    .asr_imm => 2,
-                    else => 3,
+                    else => 2,
                 };
                 try self.getRegSized(insn.rn, insn.size);
                 try self.applyShiftToTop(kind, @intCast(insn.imm), insn.size);
@@ -1001,12 +1051,21 @@ const Emitter = struct {
                 }
             },
             .add_reg, .sub_reg, .adds_reg, .subs_reg, .and_reg, .orr_reg, .eor_reg, .ands_reg => {
-                try self.getRegSized(insn.rn, insn.size);
+                // Forma extendida: Rn = 31 es SP; forma desplazada: XZR (C2).
+                if (insn.reg_off) try self.getRegSp(insn.rn) else try self.getReg(insn.rn);
+                if (insn.size == 4) {
+                    try self.byte(op_i32_wrap_i64);
+                    try self.byte(op_i64_extend_i32_u);
+                }
                 try self.set(T1);
                 if (insn.reg_off) {
                     try self.emitExtendedReg(insn);
                 } else {
                     try self.emitShiftedReg(insn.rm, insn.shift, @intCast(insn.imm), insn.size);
+                }
+                if (insn.invert) { // BIC/ORN/EON/BICS (C3)
+                    try self.i64c(-1);
+                    try self.byte(op_i64_xor);
                 }
                 try self.set(T2);
                 try self.get(T1);
@@ -1034,6 +1093,8 @@ const Emitter = struct {
                 if (insn.rd != 31) {
                     try self.get(T0);
                     try self.setReg(insn.rd, insn.size);
+                } else if (insn.reg_off and !is_flags) {
+                    try self.emitSetSp(insn.size);
                 }
             },
             .and_i, .orr_i, .eor_i, .ands_i => {
@@ -1053,6 +1114,8 @@ const Emitter = struct {
                 if (insn.rd != 31) {
                     try self.get(T0);
                     try self.setReg(insn.rd, insn.size);
+                } else if (insn.op != .ands_i) {
+                    try self.emitSetSp(insn.size); // AND/ORR/EOR inmediato con Rd = SP
                 }
             },
             .mul => {
@@ -1086,6 +1149,7 @@ const Emitter = struct {
             .smulh => try self.emitSmulh(insn),
             .csel, .csinc, .csinv, .csneg => {
                 try self.getRegSized(insn.rn, insn.size);
+                if (insn.op == .csneg) try self.i64c(0); // csneg: 0 - Rm
                 try self.getRegSized(insn.rm, insn.size);
                 switch (insn.op) {
                     .csel => {},
@@ -1097,10 +1161,7 @@ const Emitter = struct {
                         try self.i64c(-1);
                         try self.byte(op_i64_xor);
                     },
-                    .csneg => {
-                        try self.i64c(0);
-                        try self.byte(op_i64_sub);
-                    },
+                    .csneg => try self.byte(op_i64_sub),
                     else => unreachable,
                 }
                 try self.emitCond(insn.cond);

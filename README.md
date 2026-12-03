@@ -32,12 +32,98 @@ it is not evidence.
 `NOT_DEMONSTRATED`: any app that imports a single Darwin symbol, UIKit,
 Objective-C dispatch, Metal, multi-function translation, heap, `bind` fixups.
 
+### After the 2026-12-01 audit
+
+`docs/AUDIT-2026-12-01.md` found ARM64 semantics that the interpreter and the
+emitter got wrong *in the same way*, so the gate could not see them (C1–C8), a
+use-after-free that disabled address-taken discovery in Debug builds (C9), and
+four emitter-only bugs (`csneg`, 32-bit `udiv`/`sdiv` producing an invalid
+module, `sdiv INT_MIN/-1` trapping, `smulh`). All of them are fixed.
+
+- `DEMONSTRATED`: `zig build test` checks the interpreter, and `zig build isa`
+  checks the wasm emitter in node, against 88 per-encoding cases whose expected
+  values are written by hand from the ARMv8 semantics (a third oracle,
+  `tools/gen_isa_cases.py` → `src/isa_cases.zig`), plus 12 encodings that must
+  be rejected. The unfixed code fails 49 of the 88 cases in wasm.
+- `DEMONSTRATED`: `IP2PWA_TOOLCHAIN=zig tools/gate.sh` passes on 001, 002, 004
+  and 006, and the negative control diverges, with no Apple SDK (CI runs this:
+  `.github/workflows/ci.yml`). 005 still fails with zig's linker (classic
+  rebase, audit H5).
+- `DEMONSTRATED` on the real app, re-measured after the fixes. The IPA is
+  `ISyWebKit-0.1.0-unsigned.ipa`, sha256
+  `21d1d8a9d9960855f2ac47d580fb503612eceeda470c882e412dba7e289d6b31`, from
+  DannyBaanks/ISyWebKit `IPA/` at tag v0.1.0. Both columns below were run on
+  the same IPA with `ip2pwa closures <ipa>`; "before" is commit `1ba3dc5`:
+
+  | | before (1ba3dc5) | after | rewritten master 8c4c5b5 alone | merged (this branch) |
+  |---|---:|---:|---:|---:|
+  | symbols | 3475 | 3475 | 3475 | 3475 |
+  | closures translatable (`closures_ok`) | 1013 | **1011** | 1378 | **1376** |
+  | of those, identity shims only (`runnable`) | 728 | **728** | 736 | **736** |
+  | need a Swift type lookup | 76 | **75** | 201 | **200** |
+  | hit an unknown external name | 36 | **36** | 47 | **47** |
+  | hit an instruction we do not decode | 2426 | **2428** | 2050 | **2052** |
+  | foreign modules (Combine / SwiftUI / Foundation) | 33 / 28 / 14 | **33 / 28 / 13** | 39 / 130 / 41 | **39 / 130 / 40** |
+
+  The last two columns were measured after master was rewritten (2026-12-01). The new
+  master decodes far more. Merging this branch on top of it again removes the 2 closures
+  that were wrong (C6), and fixes the csneg path that master alone still gets wrong:
+  `ip2pwa_probe(0, 1, -3)` gives 78625 on master alone and 860740 here, as it should.
+
+  The two closures that are no longer counted were wrong before (C6). The old
+  decoder read the FP load `ldr d0, [x20, x8]` as `ldr x0, …`. In
+  `ContainerState.estimatedProgress.getter` (which returns a `Double`) that put
+  the result in `x0` instead of `d0`. The other one is the `assignWithCopy`
+  value witness of `ContainerState`. C9 does not change these counts: the CLI
+  allocates from an arena, where `free` does not reuse memory, so the
+  use-after-free never showed up in the CLI.
+- `DEMONSTRATED`: `ip2pwa_probe` and `ip2pwa_fold` from the same IPA. The
+  interpreter and the wasm agree with a reference transcribed from
+  `Core/ip2pwa_probe.swift` into Python on 14 vectors. This is `INFERRED`
+  against native Swift, because swiftc was not available. The probe values also
+  equal native `cc` on the C twin, corpus 001. The binary computes `abs` with
+  `cneg x8, x8, mi`, and none of the original gate vectors reach it. With inputs
+  that do, the wasm built **before** the fixes was wrong on 6 of 6. For example,
+  `(0, 1, -3)` gave 78625 instead of 860740 (bug N6, `csneg`). Now all six are
+  right, and two of them are in `tools/isywebkit_gate.sh`.
+- The figures in the sections below (484, 994/709/36/2420, 76, 33/28/14) are
+  history. They come from older tool versions and an earlier build of the app
+  (sha256 `757cea15…`, 3450 symbols). Use the table above for the current state.
+
+### Phase V: IPWA hybrid format (experimental, 2026-12-01)
+
+`.ipwa` is a verifiable container that holds:
+
+- a real web app (ISyMusic);
+- wasm translated from specific functions of an IPA (ISyWebKit), with provenance and
+  known-answer tests;
+- a deny-by-default contract for native capabilities;
+- the source of a native iOS host.
+
+It is **not** a universal IPA→PWA converter.
+
+What was demonstrated, and only in Node and Chromium on Linux:
+
+- a reproducible package;
+- hostile-input rejection;
+- 3 IPA functions verified at load time, including the real `shouldRelaunchOnForeground`
+  policy that now drives ISyMusic's foreground hook;
+- the legacy ISyMusic wasm caught as FAILED;
+- offline boot;
+- CSP and bridge negatives.
+
+The Swift host and the AVAudioEngine adapter are **compiled and run in the iOS Simulator** by CI
+(job `ios-host`, self-test against the real package). They have **not** run on a physical device.
+See [`native/ios/README.md`](native/ios/README.md). Start at
+[`docs/ipwa/README.md`](docs/ipwa/README.md).
+
 ## Quick start
 
 ```bash
 zig build
 ./zig-out/bin/ip2pwa inspect <app.ipa|App.app> --out evidence/x   # phase 0
 ./tools/gate.sh                                                   # phase 3 gate
+zig build test && zig build isa                                   # per-encoding ARM64 tests
 ./tools/make_pwa.sh                                               # dist/ + PWA
 ```
 
@@ -110,6 +196,7 @@ page renders the report and, in the same load, `run(7,11,13) = 868205`.
 whole closure. `ip2pwa closures <ipa>` measures how much of a real binary is
 reachable that way.
 
+*(Historic: earlier build and tool version; current numbers in "After the 2026-12-01 audit".)*
 Measured on `ISyWebKit-unsigned.ipa` (3450 symbols): **484 closures fully
 translatable**, 473 need symbols from a dylib (out of image), 2493 hit
 instructions not implemented yet (`blr`, `br`, atomics). Before this change the
@@ -142,6 +229,7 @@ never frees: the argument is already in `x0`). Everything else gets a stub that
 traps, so calling an unimplemented symbol fails loudly and the name is recorded
 in `translate.json`.
 
+*(Historic: earlier build and tool version; current numbers in "After the 2026-12-01 audit".)*
 Measured on ISyWebKit: **994 translatable closures** (was 498), of which **709**
 need only identity shims, 36 hit a genuinely unknown name, 2420 still use
 instructions we do not decode.

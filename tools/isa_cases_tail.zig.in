@@ -1,0 +1,82 @@
+// ---------------------------------------------------------------------------
+// Entorno común a intérprete y emisor (parte fija de tools/isa_cases_tail.zig.in)
+// ---------------------------------------------------------------------------
+
+pub const data_len: usize = 256;
+
+/// Memoria lineal del caso: DATA con el patrón i, el resto a cero.
+pub fn makeMem(alloc: std.mem.Allocator) ![]u8 {
+    const mem = try alloc.alloc(u8, @intCast(stack_top));
+    @memset(mem, 0);
+    for (0..data_len) |i| mem[@as(usize, @intCast(data_base)) + i] = @intCast(i);
+    return mem;
+}
+
+/// Programa de una función: las instrucciones del caso seguidas de `ret`.
+pub fn buildProgram(alloc: std.mem.Allocator, c: Case) !a64.Program {
+    const n = c.words.len + 1;
+    const insns = try alloc.alloc(a64.Insn, n);
+    errdefer alloc.free(insns);
+    for (c.words, 0..) |w, k| insns[k] = try a64.decode(w, code_base + 4 * k);
+    insns[n - 1] = try a64.decode(0xD65F03C0, code_base + 4 * (n - 1));
+    const funcs = try alloc.alloc(a64.Func, 1);
+    errdefer alloc.free(funcs);
+    funcs[0] = .{ .name = c.name, .addr = code_base, .start = 0, .len = n, .end_addr = code_base + 4 * n };
+    return a64.Program.finalize(alloc, insns, funcs, try alloc.alloc(a64.External, 0), try alloc.alloc(a64.TypeSite, 0));
+}
+
+pub fn layout(alloc: std.mem.Allocator, mem: []u8) !image.Layout {
+    const segs = try alloc.alloc(image.Seg, 1);
+    segs[0] = .{ .name = "__DATA", .orig_addr = data_base, .new_addr = data_base, .vmsize = data_len, .filesize = data_len, .fileoff = 0, .bss_only = false };
+    return .{
+        .alloc = alloc,
+        .mem = mem,
+        .orig_base = code_base,
+        .stack_top = stack_top,
+        .regfile_base = regfile_base,
+        .segments = segs,
+        .chained_fixups = 0,
+        .classic_rebases = 0,
+        .bounds_zeroed = 0,
+        .bind_slots = &.{},
+        .text_roots = &.{},
+        .ptr_format = 0,
+        .addr_overflow = false,
+    };
+}
+
+test "isa: el intérprete coincide con la referencia ARMv8" {
+    const alloc = std.testing.allocator;
+    var failures: usize = 0;
+    for (cases) |c| {
+        const mem = try makeMem(alloc);
+        defer alloc.free(mem);
+        var p = buildProgram(alloc, c) catch |e| {
+            std.debug.print("ISA FAIL {s} [{s}]: decode {t}\n", .{ c.name, c.asm_text, e });
+            failures += 1;
+            continue;
+        };
+        defer p.deinit();
+        const m = a64.run(&p, mem, &c.args, stack_top, 1000) catch |e| {
+            std.debug.print("ISA FAIL {s} [{s}]: run {t}\n", .{ c.name, c.asm_text, e });
+            failures += 1;
+            continue;
+        };
+        if (m.x[0] != c.expect) {
+            std.debug.print("ISA FAIL {s} [{s}]: x0=0x{x} esperado 0x{x}\n", .{ c.name, c.asm_text, m.x[0], c.expect });
+            failures += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), failures);
+}
+
+test "isa: encodings no soportados o no asignados fallan alto" {
+    var failures: usize = 0;
+    for (rejects) |r| {
+        if (a64.decode(r.word, code_base)) |insn| {
+            std.debug.print("ISA FAIL reject {s} [{s}] 0x{x:0>8}: decodificado como {s}\n", .{ r.name, r.asm_text, r.word, insn.op.mnemonic() });
+            failures += 1;
+        } else |_| {}
+    }
+    try std.testing.expectEqual(@as(usize, 0), failures);
+}

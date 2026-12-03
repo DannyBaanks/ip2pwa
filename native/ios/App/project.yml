@@ -1,0 +1,68 @@
+# XcodeGen spec for the IPWA host app (CI: `xcodegen generate --spec native/ios/App/project.yml`).
+# The generated IPWAHost.xcodeproj and Info.plist are not committed.
+# Before generating, extract a VERIFIED package into Resources/ISyMusic.ipwa.d:
+#   node tools/ipwa/ipwa.mjs extract ISyMusic.ipwa native/ios/App/Resources/ISyMusic.ipwa.d
+name: IPWAHost
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+packages:
+  IPWAHostPackage:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+targets:
+  IPWAHost:
+    type: application
+    platform: iOS
+    sources:
+      - path: IPWAHostApp.swift
+      - path: SelfTest.swift
+      - path: Resources/ISyMusic.ipwa.d
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: IPWAHostPackage
+        product: IPWAHostKit
+      - package: IPWAHostPackage
+        product: IPWACore
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: IPWA Host
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Same policy as ISyWebKit: background audio is declared, not assumed.
+        UIBackgroundModes: [audio]
+        # sha256 of integrity.sha256; set per build (CI passes the verified digest). Empty = no pin.
+        IPWAExpectedDigest: $(IPWA_EXPECTED_DIGEST)
+        # "Open in IPWA Host" for audio files the user chooses in Files → files.import token.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio]
+        LSSupportsOpeningDocumentsInPlace: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ip2pwa.IPWAHost
+        PRODUCT_NAME: IPWAHost
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPWA_EXPECTED_DIGEST: ""
+        GENERATE_INFOPLIST_FILE: NO
+        # Simulator: ad-hoc "sign to run locally". Device builds in CI pass CODE_SIGNING_ALLOWED=NO
+        # (unsigned; signing is the user's own Apple identity, see docs/ipwa/SIGNING.md).
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG

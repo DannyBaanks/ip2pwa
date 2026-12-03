@@ -1,0 +1,25 @@
+:root { color-scheme: dark; --bg: #0d0f14; --card: #161a22; --fg: #e8ebf1; --mut: #9aa3b2; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --acc: #a78bfa; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+header { padding: 16px 18px 4px; }
+header h1 { margin: 6px 0 0; font-size: 22px; }
+header small { color: var(--mut); font-weight: 400; font-size: 13px; }
+.back { color: var(--acc); text-decoration: none; font-size: 14px; }
+main { padding: 8px 12px 40px; max-width: 980px; margin: 0 auto; }
+section { background: var(--card); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+.hint { color: var(--mut); font-size: 13px; margin: 0 0 8px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+dt { color: var(--mut); }
+dd { margin: 0; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid #252b36; vertical-align: top; }
+th { color: var(--mut); font-weight: 500; }
+td code { font-size: 12px; }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .mut { color: var(--mut); }
+form label { display: block; margin: 6px 0; font-size: 13px; color: var(--mut); }
+input, select { width: 100%; background: #0f131a; color: var(--fg); border: 1px solid #2b3240; border-radius: 8px; padding: 8px; font: 14px ui-monospace, Menlo, monospace; margin-top: 3px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+button { background: #262c3a; color: var(--fg); border: 1px solid #343c4d; border-radius: 9px; padding: 8px 12px; font-size: 14px; }
+button[type=submit] { background: var(--acc); color: #120d24; border: 0; font-weight: 600; }
+.out { background: #0f131a; border-radius: 8px; padding: 10px; font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; margin: 10px 0 0; min-height: 2.4em; }

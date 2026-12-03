@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IPWA wasm provenance v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "module",
+    "source",
+    "translation",
+    "reference",
+    "kat"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ipwa.provenance.v0.1"
+    },
+    "module": {
+      "type": "string",
+      "maxLength": 96
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ipaSha256",
+        "binary",
+        "symbol",
+        "vaddr",
+        "section"
+      ],
+      "properties": {
+        "ipaSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "binary": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "demangled": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "vaddr": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{1,16}$"
+        },
+        "section": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "instructions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sourceFile": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "translation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "commit",
+        "translateJson"
+      ],
+      "properties": {
+        "tool": {
+          "const": "ip2pwa"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "translateJson": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "command": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "description"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "source-transcription",
+            "native-twin",
+            "none"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "independentChecks": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "kat": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "args",
+          "expect"
+        ],
+        "properties": {
+          "args": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "pattern": "^-?[0-9]{1,20}$"
+            }
+          },
+          "expect": {
+            "type": "string",
+            "pattern": "^-?[0-9]{1,20}$"
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      }
+    }
+  }
+}
